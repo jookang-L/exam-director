@@ -24,6 +24,7 @@ const GRADES: Grade[] = [1, 2, 3];
 const SPECIAL_ORDER = [
   "2층음악실A",
   "2층과학실A",
+  "2층과학실B",
   "2층과학실C",
   "4층음악실B",
   "4층정보실",

@@ -10,14 +10,24 @@ const SPECIAL_ROOMS_BASE = [
   "기술실",
 ] as const;
 
-/** 2학년 특별실 (시험표 번호 16~21) */
-export const SPECIAL_ROOM_NAMES_GRADE_2 = SPECIAL_ROOMS_BASE;
+/**
+ * 시험표 번호는 목록 순서로 정해져 이미 저장된 시험의 반 번호와 연결되어 있다.
+ * 그래서 새 특별실은 중간에 끼우지 않고 각 학년 목록 맨 뒤(번호 22)에 추가한다.
+ */
+const SPECIAL_ROOM_SCIENCE_B = "2층과학실B";
 
-/** 3학년 특별실 — 공통 6곳 + 영어실·수학실 (시험표 번호 14~21) */
+/** 2학년 특별실 (시험표 번호 16~22, 2층과학실B = 22) */
+export const SPECIAL_ROOM_NAMES_GRADE_2 = [
+  ...SPECIAL_ROOMS_BASE,
+  SPECIAL_ROOM_SCIENCE_B,
+] as const;
+
+/** 3학년 특별실 — 공통 6곳 + 영어실·수학실 + 2층과학실B (시험표 번호 14~22, 2층과학실B = 22) */
 export const SPECIAL_ROOM_NAMES_GRADE_3 = [
   ...SPECIAL_ROOMS_BASE,
   "영어실",
   "수학실",
+  SPECIAL_ROOM_SCIENCE_B,
 ] as const;
 
 /** @deprecated 학년별 목록은 specialRoomNamesForGrade 사용 */
@@ -42,8 +52,8 @@ function buildSpecialClassMap(
 
 /**
  * STEP 2 시험표 반 번호 ↔ STEP 3 특별실 고사실 매핑.
- * - 2학년: 일반 1~15 + 특별실 16~21 (6곳)
- * - 3학년: 일반 1~13 + 특별실 14~21 (8곳)
+ * - 2학년: 일반 1~15 + 특별실 16~22 (7곳)
+ * - 3학년: 일반 1~13 + 특별실 14~22 (9곳)
  */
 export const SPECIAL_CLASS_BY_GRADE: Record<Grade, Record<number, string>> = {
   1: {},

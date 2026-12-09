@@ -18,7 +18,7 @@ function specialRoom(grade: 1 | 2 | 3, label: string, idSuffix: string): Room {
   return { id: `r${grade}-${idSuffix}`, name };
 }
 
-/** 학년별 기본 고사실 개수 (1학년 13 + 2학년 21 + 3학년 21 = 55) */
+/** 학년별 기본 고사실 개수 (1학년 13 + 2학년 22 + 3학년 22 = 57) */
 export const DEFAULT_ROOMS_BY_GRADE = {
   1: 13,
   2: 15 + SPECIAL_ROOM_NAMES_GRADE_2.length,
@@ -28,8 +28,8 @@ export const DEFAULT_ROOMS_BY_GRADE = {
 /**
  * 학교 기본 고사실 목록 (STEP 3).
  * - 1학년 13: 1~13반
- * - 2학년 21: 1~15반 + 특별실 6곳 (시험표 번호 16~21)
- * - 3학년 21: 1~13반 + 특별실 8곳 (시험표 번호 14~21, 영어실·수학실 포함)
+ * - 2학년 22: 1~15반 + 특별실 7곳 (시험표 번호 16~22)
+ * - 3학년 22: 1~13반 + 특별실 9곳 (시험표 번호 14~22, 영어실·수학실 포함)
  */
 export function createDefaultRooms(): Room[] {
   return [
