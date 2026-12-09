@@ -19,6 +19,23 @@ import {
 import { isClassRoom, isGradeColumnStart, roomHeaderLines } from "@/lib/roomDisplay";
 import { dateWithWeekday, eachDate } from "@/lib/utils";
 
+const FILL_MODE_TOAST: Record<DutyDemandFillMode, { title: string; description: string }> = {
+  noHall: {
+    title: "복도감독 X로 채움",
+    description: "시험 반 정·부, 시험 없는 일반 반 자습으로 채웠습니다. 4교시는 정·부만 채웠습니다.",
+  },
+  withHall: {
+    title: "복도감독 O로 채움",
+    description:
+      "1교시는 일반 반 자습 1명입니다. 1학년 3교시와 특별실만 시험인 2·3교시는 지정 교실 복도만 넣고, 그 교시 자습은 넣지 않습니다.",
+  },
+  aiAdvanced: {
+    title: "AI감독심화버전으로 채움",
+    description:
+      "복도감독 O 규칙에 더해, 정·부감독이 있는 고사실마다 복도감독을 넣었습니다. 시험이 없는 자습 교시는 복도감독 O와 같습니다.",
+  },
+};
+
 function RoomHeaderCell({ name }: { name: string }) {
   const { line1, line2 } = roomHeaderLines(name);
   if (!line2) {
@@ -90,11 +107,8 @@ export default function RoomsPage() {
   const applyFillMode = (mode: DutyDemandFillMode) => {
     m.setDutyDemandFillMode(mode);
     toast({
-      title: mode === "withHall" ? "복도감독 O로 채움" : "복도감독 X로 채움",
-      description:
-        mode === "withHall"
-          ? "1교시는 일반 반 자습 1명입니다. 1학년 3교시와 특별실만 시험인 2·3교시는 지정 교실 복도만 넣고, 그 교시 자습은 넣지 않습니다."
-          : "시험 반 정·부, 시험 없는 일반 반 자습으로 채웠습니다. 4교시는 정·부만 채웠습니다.",
+      title: FILL_MODE_TOAST[mode].title,
+      description: FILL_MODE_TOAST[mode].description,
       variant: "success",
     });
   };
@@ -131,9 +145,10 @@ export default function RoomsPage() {
       <header>
         <h1 className="text-2xl font-bold">STEP 3 — 고사실 / 감독 수요</h1>
         <p className="text-sm text-muted-foreground">
-          기본 고사실 {DEFAULT_ROOM_COUNT}개가 자동으로 들어갑니다. 아래 매트릭스에서 복도감독 X 또는 O를
-          고르면 시험표 기준으로 수요가 다시 채워집니다. 4교시에는 두 버전 모두 시험 고사실의 정·부감독만
-          들어갑니다. 강당처럼 지정 교실이 아닌 복도감독은 그대로 둡니다.
+          기본 고사실 {DEFAULT_ROOM_COUNT}개가 자동으로 들어갑니다. 아래 매트릭스에서 복도감독 X, 복도감독
+          O, AI감독심화버전 중 하나를 고르면 시험표 기준으로 수요가 다시 채워집니다. 4교시에는 자습감독을
+          넣지 않고 시험 고사실의 정·부감독만 들어갑니다(심화버전은 그 고사실의 복도감독도 함께).
+          강당처럼 지정 교실이 아닌 복도감독은 그대로 둡니다.
         </p>
       </header>
 
@@ -226,6 +241,15 @@ export default function RoomsPage() {
               >
                 복도감독 O
               </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={fillMode === "aiAdvanced" ? "default" : "ghost"}
+                aria-pressed={fillMode === "aiAdvanced"}
+                onClick={() => applyFillMode("aiAdvanced")}
+              >
+                AI감독심화버전
+              </Button>
             </div>
             <Button
               variant="secondary"
@@ -239,6 +263,16 @@ export default function RoomsPage() {
               <>
                 복도감독 X: 시험 반마다 정감독 1·부감독 1, 시험 없는 일반 반은 자습감독 1. 복도감독은
                 자동으로 넣지 않습니다. 4교시는 시험 고사실의 정·부만 채웁니다.
+              </>
+            ) : fillMode === "aiAdvanced" ? (
+              <>
+                AI감독심화버전: 정·부감독이 있는 고사실마다 복도감독을 1명씩 넣습니다. 1~3반은 2반, 4~9반은
+                6반, 1학년 10~13반은 11반, 2학년 10~15반은 12반이 맡고, 2학년 2층과학실A·2층과학실B·2층음악실A는
+                2층과학실A가 맡습니다. 4층정보실·4층음악실B는 같은 교시에 1학년 시험이 있으면 1-11
+                복도감독이 함께 맡고, 1학년 시험이 없으면 4층정보실에 따로 복도감독을 둡니다. 시험이 없는 자습
+                교시는 복도감독 O와 같습니다(1교시 일반 반 자습 1명, 1학년 3교시·특별실만 시험인 2·3교시는 지정
+                교실 복도). 표에 없는 고사실(2학년 2층과학실C·기술실, 3학년 시험반)은 복도감독을 넣지
+                않습니다.
               </>
             ) : (
               <>

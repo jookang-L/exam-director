@@ -1,6 +1,8 @@
 import ExcelJS from "exceljs";
 import type { DutySlot, Exam, Grade } from "@/lib/types";
 import { classNumbersForRoomId } from "@/lib/roomClassMap";
+import { dutyDemandFillModeOf } from "@/lib/generateDutyDemands";
+import { examRoomHallPosts } from "@/lib/hallDutyPosts";
 import { dayFileLabel, downloadBlobsSequentially, examDays } from "@/lib/io/dayExport";
 import { downloadBlob, weekdayKo } from "@/lib/utils";
 
@@ -15,6 +17,9 @@ import { downloadBlob, weekdayKo } from "@/lib/utils";
  * - 과목 줄은 수업/자습/복도만 채우고, 시험 교과명은 비워 둔다 (직접 입력, 남색 칸에 흰 글자로 보인다).
  * - 복도감독은 학년별 반 묶음(HALL_DUTY_GROUPS)으로 과목 줄의 "복도"와 이름 칸을 함께 병합한다.
  *   (한 묶음에 복도감독 이름이 둘 이상이면 이름은 각자의 반 칸에 둔다.)
+ * - AI감독심화버전: 정·부감독이 있는 고사실의 복도감독은 그 교시 블록 아래에 「복도」 줄을 한 줄 더 두고,
+ *   복도감독이 맡는 시험 고사실 열을 병합해 이름을 적는다 (hallDutyPosts.ts 규칙).
+ *   1학년 시험이 같은 교시에 있어 1-11 복도감독이 맡는 4층 특별실 열에는 「1-11」만 적는다.
  */
 
 const FONT = "맑은 고딕";
@@ -84,6 +89,16 @@ const LABEL_FILL_DUTY = "FF375623";
 const WHITE = "FFFFFFFF";
 
 type ColKind = "class" | "special" | "integrated";
+
+/** 심화버전 「복도」 줄에 적을 복도감독 한 곳 */
+type ExamHallGroup = {
+  slots: DutySlot[];
+  /** 이름을 적고 병합할 열 */
+  cols: GridColumn[];
+  /** 같은 복도감독이 맡지만 다른 학년에 있는 열 — 이름 대신 refLabel만 적는다 */
+  refCols: GridColumn[];
+  refLabel: string;
+};
 
 type GridColumn = {
   grade: Grade;
@@ -275,6 +290,56 @@ function buildDateSheet(
   const periods = Array.from({ length: lastPeriod }, (_, i) => i + 1);
   const lastCol = columns[columns.length - 1].col;
 
+  /**
+   * AI감독심화버전: 그 교시에 정·부감독이 있는 고사실마다 복도감독이 서는 교실(post)을 규칙대로 찾고,
+   * 그 교실에 복도감독 슬롯이 있으면 한 묶음으로 돌려준다.
+   * - cols: 같은 학년에서 이 복도감독이 맡는 시험 고사실 열 (이름을 적고 병합할 열)
+   * - refCols: 다른 학년 열 (1-11 복도감독이 함께 맡는 2학년 4층 특별실) — 「1-11」만 적는다
+   */
+  const examHallGroupsAt = (p: number): ExamHallGroup[] => {
+    const chiefRoomIds = new Set<string>();
+    for (const s of slotsToday) {
+      if (s.period !== p) continue;
+      const name = dutyTypeName.get(s.dutyTypeId);
+      if (name === "정감독" || name === "부감독") chiefRoomIds.add(s.roomId);
+    }
+    if (chiefRoomIds.size === 0) return [];
+    const grade1HasExam = examsToday.some((e) => e.period === p && e.grade === 1 && e.classes.length > 0);
+    const roomsByPost = new Map<string, string[]>();
+    for (const roomId of chiefRoomIds) {
+      const info = classNumbersForRoomId(roomId);
+      if (!info || info.classNums.length !== 1) continue;
+      const post = examRoomHallPosts([{ grade: info.grade, classNum: info.classNums[0] }], grade1HasExam)[0];
+      if (post) roomsByPost.set(post, [...(roomsByPost.get(post) ?? []), roomId]);
+    }
+    const groups: ExamHallGroup[] = [];
+    for (const [post, roomIds] of roomsByPost) {
+      const slots = slotsToday.filter(
+        (s) => s.period === p && s.roomId === post && dutyTypeName.get(s.dutyTypeId) === "복도감독",
+      );
+      if (slots.length === 0) continue;
+      const postInfo = classNumbersForRoomId(post);
+      const examCols = columns.filter((c) => c.roomId && roomIds.includes(c.roomId));
+      let cols = examCols.filter((c) => c.grade === postInfo?.grade);
+      let refCols = examCols.filter((c) => c.grade !== postInfo?.grade);
+      if (cols.length === 0) [cols, refCols] = [refCols, []]; // 1학년 고사실에 정·부가 없으면 4층 칸에 이름을 적는다
+      if (cols.length === 0) continue;
+      const refLabel = postInfo ? `${postInfo.grade}-${postInfo.classNums[0]}` : post;
+      groups.push({ slots, cols, refCols, refLabel });
+    }
+    return groups.sort((a, b) => a.cols[0].col - b.cols[0].col);
+  };
+
+  // AI감독심화버전: 정·부감독이 있는 고사실의 복도감독은 교시 블록 아래 「복도」 줄에 따로 적는다
+  const advanced = dutyDemandFillModeOf(exam) === "aiAdvanced";
+  const examHallByPeriod = new Map<number, ExamHallGroup[]>();
+  for (const p of periods) {
+    if (advanced) examHallByPeriod.set(p, examHallGroupsAt(p));
+  }
+  const examHallSlotIds = new Set(
+    [...examHallByPeriod.values()].flatMap((gs) => gs.flatMap((g) => g.slots.map((s) => s.id))),
+  );
+
   // ── 교시 × 열 내용 계산 ────────────────────────────────────
   const content = new Map<string, CellContent>();
   const key = (p: number, c: GridColumn) => `${p}|${c.col}`;
@@ -284,6 +349,7 @@ function buildDateSheet(
       const roles = new Map<Role, string[]>();
       for (const s of slotsToday) {
         if (s.period !== p || s.roomId !== c.roomId) continue;
+        if (examHallSlotIds.has(s.id)) continue; // 「복도」 줄에서 따로 그린다
         const role = dutyRole(dutyTypeName.get(s.dutyTypeId) ?? "");
         roles.set(role, [...(roles.get(role) ?? []), nameOf(s)]);
       }
@@ -401,17 +467,21 @@ function buildDateSheet(
   const labelBoxes: Array<{ r: number; from: number; to: number }> = [];
   let row = 4;
   for (const p of periods) {
+    const examHall = examHallByPeriod.get(p) ?? [];
+    const hasHallRow = examHall.length > 0;
     const r1 = row;
     const r2 = row + 1;
     const r3 = row + 2;
-    row += 3;
+    const r4 = row + 3; // 심화버전 「복도」 줄 (복도감독이 있는 교시에만)
+    row += hasHallRow ? 4 : 3;
     ws.getRow(r1).height = LABEL_ROW_HEIGHT;
     ws.getRow(r2).height = NAME_ROW_HEIGHT;
     ws.getRow(r3).height = NAME_ROW_HEIGHT;
+    if (hasHallRow) ws.getRow(r4).height = NAME_ROW_HEIGHT;
 
     const pt = exam.periodTimes.find((x) => x.period === p);
     const periodText = pt ? `${p}교시\n${timeLabel(pt.start)}~${timeLabel(pt.end)}` : `${p}교시`;
-    ws.mergeCellsWithoutStyle(r1, 1, r3, 1);
+    ws.mergeCellsWithoutStyle(r1, 1, hasHallRow ? r4 : r3, 1);
     const periodCell = ws.getCell(r1, 1);
     periodCell.value = periodText;
     periodCell.font = { name: FONT, size: 12, bold: true };
@@ -476,6 +546,30 @@ function buildDateSheet(
         ws.mergeCellsWithoutStyle(r2, c.col, r3, c.col);
         setNameCell(ws, r2, c.col, x.single, c.fill);
         setNameCell(ws, r3, c.col, undefined, c.fill);
+      }
+    }
+
+    // 심화버전 「복도」 줄: 복도감독이 맡는 시험 고사실 열을 병합해 이름을 적는다
+    if (hasHallRow) {
+      const labelCell = ws.getCell(r4, 2);
+      labelCell.value = "복도";
+      labelCell.font = { name: FONT, size: 12, bold: true };
+      labelCell.alignment = { horizontal: "center", vertical: "middle", textRotation: "vertical" };
+
+      const covered = new Set<number>();
+      const place = (cols: GridColumn[], text: string) => {
+        const first = cols[0].col;
+        const last = cols[cols.length - 1].col;
+        if (last > first) ws.mergeCellsWithoutStyle(r4, first, r4, last);
+        for (let cc = first; cc <= last; cc++) covered.add(cc);
+        setNameCell(ws, r4, first, text);
+      };
+      for (const g of examHall) {
+        place(g.cols, g.slots.map(nameOf).join(", "));
+        if (g.refCols.length > 0) place(g.refCols, g.refLabel);
+      }
+      for (const c of columns) {
+        if (!covered.has(c.col)) setNameCell(ws, r4, c.col, undefined, c.fill);
       }
     }
 

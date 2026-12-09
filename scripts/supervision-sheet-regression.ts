@@ -181,4 +181,86 @@ const broken: Exam = { ...exam, assignments: exam.assignments.slice(1) };
 assert.ok(buildSupervisionSheetWorkbook(broken).warnings.some((w) => w.includes("미배정")));
 assert.equal(buildSupervisionSheetWorkbook(createEmptyExam("빈 시험")).workbook.worksheets.length, 0);
 
+// 8) AI감독심화버전 — 정·부감독이 있는 고사실의 복도감독은 교시 블록 아래 「복도」 줄에 적는다
+{
+  const DAY = "2026-12-15";
+  const adv: Exam = createEmptyExam("심화시험");
+  adv.dutyDemandFillMode = "aiAdvanced";
+  adv.gradeSchedule = [
+    { grade: 1, startDate: DAY, endDate: DAY },
+    { grade: 2, startDate: DAY, endDate: DAY },
+    { grade: 3, startDate: "", endDate: "" },
+  ];
+  adv.teachers = ["정1", "부1", "정2", "부2", "정3", "부3", "정4", "부4", "정5", "부5", "복1", "복2", "복3", "복4"].map(teacher);
+  const advType = (name: string) => adv.dutyTypes.find((d) => d.name === name)!.id;
+  let k = 0;
+  const advSlot = (period: number, roomId: string, duty: string, teacherId: string) => {
+    const id = `v${k++}`;
+    adv.dutySlots.push({ id, date: DAY, period, roomId, dutyTypeId: advType(duty) });
+    adv.assignments.push({ id: `a${id}`, teacherId, dutySlotId: id, fixed: false });
+  };
+  // 2교시: 1학년 1·2·4·10반 + 2학년 4층정보실·2층과학실B (1학년 시험이 있으므로 4층은 1-11 복도감독이 맡는다)
+  const classRooms = [1, 2, 4, 10];
+  classRooms.forEach((c, i) => {
+    advSlot(2, `r1-${c}`, "정감독", `정${i + 1}`);
+    advSlot(2, `r1-${c}`, "부감독", `부${i + 1}`);
+  });
+  advSlot(2, "r2-4층정보실", "정감독", "정5");
+  advSlot(2, "r2-4층정보실", "부감독", "부5");
+  advSlot(2, "r2-2층과학실B", "정감독", "정5");
+  advSlot(2, "r2-2층과학실B", "부감독", "부5");
+  advSlot(2, "r1-2", "복도감독", "복1"); // 1·2반 → 2반
+  advSlot(2, "r1-6", "복도감독", "복2"); // 4반 → 6반
+  advSlot(2, "r1-11", "복도감독", "복3"); // 10반 + 4층 → 11반
+  advSlot(2, "r2-2층과학실A", "복도감독", "복4"); // 2층과학실B → 과학실A
+  adv.examSlots = [
+    { id: "x1", date: DAY, period: 2, grade: 1, subject: "수학", classes: [1, 2, 4, 10] },
+    { id: "x2", date: DAY, period: 2, grade: 2, subject: "음악", classes: [20, 22] }, // 4층정보실(20)·2층과학실B(22)
+  ];
+
+  const built = buildSupervisionSheetWorkbook(adv);
+  assert.deepEqual(built.warnings, [], "복도감독이 정/부와 겹친다는 경고가 없어야 한다");
+  const sheet = built.workbook.worksheets[0];
+  const mergeAt = (r: number, c: number) => {
+    const merges = (sheet.model as unknown as { merges: string[] }).merges;
+    return merges.find((m) => m.startsWith(`${sheet.getCell(r, c).address}:`));
+  };
+  const colOf = (g: number, label: string | number) => {
+    let start = 0;
+    for (let c = 3; c <= sheet.columnCount && !start; c++) if (sheet.getCell(2, c).value === `${g}학년`) start = c;
+    for (let c = start; c <= sheet.columnCount; c++) if (String(sheet.getCell(3, c).value) === String(label)) return c;
+    throw new Error(`${g}학년 ${label} 열 없음`);
+  };
+
+  // 1교시는 3줄(4~6행), 2교시는 정·부 + 복도 줄까지 4줄(7~10행)
+  assert.equal(sheet.getCell(8, 2).value, "정");
+  assert.equal(sheet.getCell(9, 2).value, "부");
+  assert.equal(sheet.getCell(10, 2).value, "복도");
+  assert.equal(sheet.getRow(10).height, 100, "복도 줄 높이는 감독명 줄과 같다");
+  assert.equal(mergeAt(7, 1), "A7:A10", "교시 칸은 복도 줄까지 합친다");
+  assert.equal(sheet.getCell(8, colOf(1, 1)).value, "정1", "정/부 이름은 그대로");
+  assert.equal(sheet.getCell(9, colOf(1, 10)).value, "부4");
+
+  // 복도감독 이름: 같은 복도감독이 맡는 시험반 열을 병합
+  const a = (r: number, c: number) => sheet.getCell(r, c).address;
+  assert.equal(sheet.getCell(10, colOf(1, 1)).value, "복1");
+  assert.equal(mergeAt(10, colOf(1, 1)), `${a(10, colOf(1, 1))}:${a(10, colOf(1, 2))}`, "1·2반은 2반 복도감독 한 칸");
+  assert.equal(sheet.getCell(10, colOf(1, 4)).value, "복2");
+  assert.equal(mergeAt(10, colOf(1, 4)), undefined, "4반만 시험이면 한 칸");
+  assert.equal(sheet.getCell(10, colOf(1, 10)).value, "복3");
+  assert.equal(sheet.getCell(10, colOf(2, "2층과학실B")).value, "복4");
+  assert.equal(sheet.getCell(10, colOf(2, "4층정보실")).value, "1-11", "4층은 1-11 복도감독이 맡는다는 표시만");
+  assert.equal(sheet.getCell(10, colOf(2, "4층정보실")).alignment?.textRotation, "vertical", "이름은 세로쓰기");
+
+  // 복도감독이 한 번만 세어지도록 4층 칸에는 이름이 없다 (감독 횟수 조회는 칸 안의 글자를 센다)
+  const names: string[] = [];
+  sheet.eachRow((row) => row.eachCell((cell) => typeof cell.value === "string" && names.push(cell.value)));
+  assert.equal(names.filter((n) => n === "복3").length, 1);
+
+  // 심화버전이 아니면 기존 그대로: 복도 줄 없이 3줄, 정/부와 겹치면 정/부만 표시하고 경고
+  const plain = buildSupervisionSheetWorkbook({ ...adv, dutyDemandFillMode: "withHall" });
+  assert.ok(plain.warnings.some((w) => w.includes("겹쳐")));
+  assert.notEqual(plain.workbook.worksheets[0].getCell(10, 2).value, "복도");
+}
+
 console.log("supervision-sheet regression: ok");

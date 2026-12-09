@@ -1,5 +1,12 @@
 import { newId, type DutyDemand, type DutyDemandFillMode, type Exam, type Grade } from "@/lib/types";
 import { classNumberToRoomId, classNumbersForRoomId, isSpecialClassNumber } from "@/lib/roomClassMap";
+import {
+  ADVANCED_HALL_POST_ROOM_IDS,
+  SELF_STUDY_HALL_POSTS,
+  examRoomHallPosts,
+  selfStudyHallPostsFor,
+  type ExamRoomRef,
+} from "@/lib/hallDutyPosts";
 import { eachDate } from "@/lib/utils";
 
 /** 자습감독 자동 배정 대상 일반 반 범위 (특별실 제외) */
@@ -9,11 +16,11 @@ export const PERIOD1_SELF_STUDY_CLASSES: Record<Grade, number> = {
   3: 13,
 };
 
-/** 복도감독 O — 복도감독을 두는 교실 */
+/** 복도감독 O — 복도감독을 두는 교실 (자습 교시. AI감독심화버전도 같은 교실을 쓴다) */
 export const HALL_DUTY_CLASSROOMS: Record<Grade, readonly number[]> = {
-  1: [2, 5, 7, 11, 13],
-  2: [2, 5, 7, 11, 13],
-  3: [3, 6, 8, 10, 12],
+  1: SELF_STUDY_HALL_POSTS[1].map((g) => g.post),
+  2: SELF_STUDY_HALL_POSTS[2].map((g) => g.post),
+  3: SELF_STUDY_HALL_POSTS[3].map((g) => g.post),
 };
 
 const HALL_DUTY_CLASSROOM_SET: Record<Grade, ReadonlySet<number>> = {
@@ -28,7 +35,13 @@ const EXAM_ROOM_ONLY_PERIOD = 4;
 const AUTO_DUTY_NAMES = new Set(["정감독", "부감독", "자습감독"]);
 
 export function dutyDemandFillModeOf(exam: Exam): DutyDemandFillMode {
+  if (exam.dutyDemandFillMode === "aiAdvanced") return "aiAdvanced";
   return exam.dutyDemandFillMode === "withHall" ? "withHall" : "noHall";
+}
+
+/** 복도감독 O 규칙(1교시 일반 반 자습 1명, 복도 교시는 자습 대신 복도)을 쓰는 버전: 복도감독 O, AI감독심화버전 */
+function usesHallRules(exam: Exam): boolean {
+  return dutyDemandFillModeOf(exam) !== "noHall";
 }
 
 export function isHallDutyClassroom(grade: Grade, classNum: number): boolean {
@@ -117,12 +130,12 @@ function gradeScheduleDates(exam: Exam, grade: Grade): string[] {
 }
 
 /**
- * 복도감독 O에서 해당 학년·날짜·교시에 복도감독을 둘지.
+ * 복도감독 O·AI감독심화버전에서 해당 학년·날짜·교시에 자습 대신 복도감독을 둘지.
  * 1·4교시는 제외. 1학년은 시험 기간의 3교시 전체.
  * 2·3학년은 그 교시 시험이 특별실에만 있을 때(2·3교시).
  */
 export function needsHallDuty(exam: Exam, grade: Grade, date: string, period: number): boolean {
-  if (dutyDemandFillModeOf(exam) !== "withHall") return false;
+  if (!usesHallRules(exam)) return false;
   if (period === 1 || period === EXAM_ROOM_ONLY_PERIOD) return false;
   if (period !== 2 && period !== 3) return false;
 
@@ -143,10 +156,13 @@ export function generateAutoDutyDemands(exam: Exam): DutyDemand[] {
   const hallId = findDutyTypeId(exam, "복도감독");
   if (!chiefId || !assistantId || !selfStudyId) return [];
 
-  const withHall = dutyDemandFillModeOf(exam) === "withHall";
+  const withHall = usesHallRules(exam);
+  const advanced = dutyDemandFillModeOf(exam) === "aiAdvanced";
   const byKey = new Map<string, DutyDemand>();
   const examAt = new Set<string>();
   const examDaysByGrade = new Map<Grade, Set<string>>();
+  /** 정·부감독이 배정된 고사실 (날짜|교시 → 고사실) — AI감독심화버전의 시험 고사실 복도감독 계산용 */
+  const chiefRoomsByTime = new Map<string, ExamRoomRef[]>();
 
   const put = (date: string, period: number, roomId: string, dutyTypeId: string, count: number) => {
     if (count <= 0) return;
@@ -168,6 +184,10 @@ export function generateAutoDutyDemands(exam: Exam): DutyDemand[] {
       const roomId = roomIdForClass(slot.grade, cls);
       put(slot.date, slot.period, roomId, chiefId, 1);
       put(slot.date, slot.period, roomId, assistantId, 1);
+      const timeKey = `${slot.date}|${slot.period}`;
+      const rooms = chiefRoomsByTime.get(timeKey);
+      if (rooms) rooms.push({ grade: slot.grade, classNum: cls });
+      else chiefRoomsByTime.set(timeKey, [{ grade: slot.grade, classNum: cls }]);
     }
     let days = examDaysByGrade.get(slot.grade);
     if (!days) {
@@ -211,10 +231,26 @@ export function generateAutoDutyDemands(exam: Exam): DutyDemand[] {
       for (const date of dates) {
         for (let period = 2; period <= exam.periodCount; period++) {
           if (!needsHallDuty(exam, grade, date, period)) continue;
-          for (const cls of HALL_DUTY_CLASSROOMS[grade]) {
+          // 심화버전: 시험이 없는 반을 맡은 복도만 둔다 (시험이 전혀 없으면 복도감독 O 와 같은 5곳)
+          const posts = advanced
+            ? selfStudyHallPostsFor(grade, (cls) => hasExamAt(exam, date, period, grade, cls))
+            : HALL_DUTY_CLASSROOMS[grade];
+          for (const cls of posts) {
             put(date, period, roomIdForClass(grade, cls), hallId, 1);
           }
         }
+      }
+    }
+  }
+
+  // AI감독심화버전: 정·부감독이 있는 고사실마다 복도감독 (1교시 일반 반처럼 정·부가 없는 곳은 제외)
+  if (advanced && hallId) {
+    for (const [timeKey, rooms] of chiefRoomsByTime) {
+      const [date, periodText] = timeKey.split("|");
+      const period = Number(periodText);
+      const grade1HasExam = examClassNumbersAt(exam, date, period, 1).length > 0;
+      for (const roomId of examRoomHallPosts(rooms, grade1HasExam)) {
+        put(date, period, roomId, hallId, 1);
       }
     }
   }
@@ -230,11 +266,7 @@ function isAutoSelfStudyDemand(
   if (d.period === EXAM_ROOM_ONLY_PERIOD) return false;
   if (!isInSelfStudyClassRange(parsed.grade, parsed.classNum)) return false;
   if (needsHallDuty(exam, parsed.grade, d.date, d.period)) return false;
-  if (
-    dutyDemandFillModeOf(exam) === "withHall" &&
-    d.period === 1 &&
-    isDateInGradeSchedule(exam, parsed.grade, d.date)
-  ) {
+  if (usesHallRules(exam) && d.period === 1 && isDateInGradeSchedule(exam, parsed.grade, d.date)) {
     return true;
   }
   if (hasExamAt(exam, d.date, d.period, parsed.grade, parsed.classNum)) return false;
@@ -253,6 +285,8 @@ export function isAutoManagedDemand(exam: Exam, d: DutyDemand): boolean {
   if (!parsed) return false;
 
   if (dt.name === "복도감독") {
+    // 심화버전의 시험 고사실 복도감독은 교시마다 달라 지정 교실이면 자동 관리로 본다
+    if (dutyDemandFillModeOf(exam) === "aiAdvanced") return isFormulaHallDemand(exam, d);
     return isHallDutyClassroom(parsed.grade, parsed.classNum) && needsHallDuty(exam, parsed.grade, d.date, d.period);
   }
 
@@ -263,7 +297,7 @@ export function isAutoManagedDemand(exam: Exam, d: DutyDemand): boolean {
   }
 
   if (
-    dutyDemandFillModeOf(exam) === "withHall" &&
+    usesHallRules(exam) &&
     d.period === 1 &&
     !isSpecialClassNumber(parsed.grade, parsed.classNum)
   ) {
@@ -278,7 +312,8 @@ function isFormulaHallDemand(exam: Exam, d: DutyDemand): boolean {
   if (dt?.name !== "복도감독") return false;
   const parsed = parseClassRoomId(d.roomId);
   if (!parsed) return false;
-  return isHallDutyClassroom(parsed.grade, parsed.classNum);
+  // 심화버전이 세우는 시험 고사실 복도 교실도 포함해, 버전을 바꾸거나 시험표를 고쳤을 때 남지 않게 한다
+  return isHallDutyClassroom(parsed.grade, parsed.classNum) || ADVANCED_HALL_POST_ROOM_IDS.has(d.roomId);
 }
 
 function isClassroomAutoDutyType(exam: Exam, d: DutyDemand): boolean {

@@ -69,8 +69,12 @@ export type DutyDemand = {
   count: number;
 };
 
-/** STEP 3 감독 수요 자동 채우기. noHall = 복도감독 X, withHall = 복도감독 O */
-export type DutyDemandFillMode = "noHall" | "withHall";
+/**
+ * STEP 3 감독 수요 자동 채우기.
+ * noHall = 복도감독 X, withHall = 복도감독 O,
+ * aiAdvanced = AI감독심화버전 (복도감독 O 규칙 + 정·부감독이 있는 고사실마다 복도감독)
+ */
+export type DutyDemandFillMode = "noHall" | "withHall" | "aiAdvanced";
 
 export type TeacherTimetable = {
   id: string;
