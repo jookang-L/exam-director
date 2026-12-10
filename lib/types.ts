@@ -9,6 +9,10 @@ export type Grade = 1 | 2 | 3;
 
 export type RoleType = "정교사" | "기간제" | "강사" | "보건교사" | "영양교사" | "평가담당";
 
+/** STEP 4 성별. 정·부감독 남녀 혼성 규칙(C12)에 쓴다. 비어 있으면 규칙에서 빠진다. */
+export type Gender = "남" | "여";
+export const GENDERS: readonly Gender[] = ["남", "여"];
+
 export type DutyTypeName =
   | "정감독"
   | "부감독"
@@ -28,6 +32,7 @@ export type Teacher = {
   name: string;
   subject: string;
   roleType: RoleType;
+  gender?: Gender;
   homeroomGrade?: Grade;
   homeroomClass?: number;
   previousFatigueScore: number;

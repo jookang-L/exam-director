@@ -36,6 +36,7 @@ import {
   confirmManualC4Override,
   confirmManualC8Override,
   confirmManualC7bOverride,
+  confirmManualChiefAssistantOverride,
   evaluateForManualAssign,
   isManualOverrideReason,
   manualAssignReasonMessages,
@@ -316,6 +317,12 @@ export default function ReviewPage() {
         return;
       }
       if (evaluation.needsC8Confirm && !confirmManualC8Override(evaluation.c8)) {
+        return;
+      }
+      if (
+        evaluation.needsChiefAssistantConfirm &&
+        !confirmManualChiefAssistantOverride(evaluation.chiefAssistant)
+      ) {
         return;
       }
 

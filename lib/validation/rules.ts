@@ -3,7 +3,12 @@ import { evaluateAll, type ConstraintContext } from "@/lib/algorithm/constraints
 import { conflictsByExclude } from "@/lib/algorithm/excludeConflicts";
 import { FATIGUE_SPREAD_WARNING_MIN } from "@/lib/fatigueWeights";
 import { teacherExamBurden } from "@/lib/algorithm/fatigue";
-import { nutritionTeacherSchedule } from "@/lib/algorithm/nutritionTeachers";
+import {
+  NUTRITION_DUTY_LABEL,
+  NUTRITION_PERIOD,
+  nutritionDutyTypeIds,
+  nutritionTeacherSchedule,
+} from "@/lib/algorithm/nutritionTeachers";
 import { newId } from "@/lib/types";
 import {
   checkC2Compliance,
@@ -71,6 +76,18 @@ const ruleTeacherNames: RuleFn = (exam) => {
       );
     }
   });
+  // C12 남녀 혼성은 성별을 입력한 교사끼리만 판정한다
+  const missingGender = exam.teachers.filter((t) => !t.gender);
+  if (missingGender.length > 0) {
+    const sample = missingGender.slice(0, 5).map((t) => t.name).join(", ");
+    issues.push(
+      makeIssue(
+        "teacher.gender-missing",
+        "warning",
+        `성별 미입력 ${missingGender.length}명 (${sample}${missingGender.length > 5 ? " …" : ""}) — 정·부감독 남녀 혼성 규칙(C12)에서 빠집니다. STEP 4에서 입력하세요`,
+      ),
+    );
+  }
   // Homeroom uniqueness check
   const hr = new Map<string, string[]>();
   for (const t of exam.teachers) {
@@ -217,9 +234,15 @@ const ruleNutritionTeachers: RuleFn = (exam) => {
   const nutritionTeachers = exam.teachers.filter((t) => t.roleType === "영양교사");
   if (nutritionTeachers.length === 0) return issues;
 
-  const assistantId = exam.dutyTypes.find((d) => d.name === "부감독")?.id;
-  if (!assistantId) {
-    issues.push(makeIssue("nutrition.no-duty-type", "error", "부감독 감독종류가 없어 영양교사를 배정할 수 없습니다"));
+  const typeIds = new Set(nutritionDutyTypeIds(exam));
+  if (typeIds.size === 0) {
+    issues.push(
+      makeIssue(
+        "nutrition.no-duty-type",
+        "error",
+        `${NUTRITION_DUTY_LABEL} 감독종류가 없어 영양교사를 배정할 수 없습니다`,
+      ),
+    );
     return issues;
   }
 
@@ -239,15 +262,15 @@ const ruleNutritionTeachers: RuleFn = (exam) => {
     }
     for (const date of dates) {
       const slots = exam.dutySlots.filter(
-        (s) => s.date === date && s.period === 2 && s.dutyTypeId === assistantId,
+        (s) => s.date === date && s.period === NUTRITION_PERIOD && typeIds.has(s.dutyTypeId),
       );
       if (slots.length === 0) {
         issues.push(
           makeIssue(
             "nutrition.no-slot",
             "warning",
-            `${date} 2교시 부감독 슬롯이 없습니다 (${teacher.name} 배정 필요)`,
-            { date, period: 2, teacherId: teacher.id },
+            `${date} ${NUTRITION_PERIOD}교시 ${NUTRITION_DUTY_LABEL} 슬롯이 없습니다 (${teacher.name} 배정 필요)`,
+            { date, period: NUTRITION_PERIOD, teacherId: teacher.id },
           ),
         );
       }

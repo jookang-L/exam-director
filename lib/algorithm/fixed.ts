@@ -6,7 +6,11 @@ import type {
 } from "@/lib/types";
 import { newId } from "@/lib/types";
 import { evaluateAll, isEvaluationOfficer, type ConstraintContext } from "@/lib/algorithm/constraints";
-import { nutritionTeacherSchedule } from "@/lib/algorithm/nutritionTeachers";
+import {
+  NUTRITION_PERIOD,
+  nutritionDutyTypeIds,
+  nutritionTeacherSchedule,
+} from "@/lib/algorithm/nutritionTeachers";
 
 function canAssignTeacherToSlot(
   exam: Exam,
@@ -63,7 +67,6 @@ export function buildFixedAssignments(exam: Exam): Assignment[] {
   const result: Assignment[] = exam.assignments.map((assignment) => ({ ...assignment }));
 
   const selfStudyId = findDutyTypeIdByName(exam, "자습감독");
-  const assistantId = findDutyTypeIdByName(exam, "부감독");
 
   // 1) Apply manual preassigns from STEP 9 first. These are the strongest placements.
   for (const p of exam.preassigns) {
@@ -132,21 +135,27 @@ export function buildFixedAssignments(exam: Exam): Assignment[] {
     }
   }
 
-  // 3) Rule C9: 영양교사 — 2교시 부감독, 교사당 연속 2일
-  if (assistantId) {
+  // 3) Rule C9: 영양교사 — 2교시 부감독(없으면 복도감독), 교사당 연속 2일
+  const nutritionTypeIds = nutritionDutyTypeIds(exam);
+  if (nutritionTypeIds.length > 0) {
     const schedule = nutritionTeacherSchedule(exam);
     for (const [teacherId, dates] of schedule) {
       const teacher = exam.teachers.find((t) => t.id === teacherId);
       if (!teacher) continue;
       for (const date of dates) {
-        const slots = exam.dutySlots.filter(
-          (s) => s.date === date && s.period === 2 && s.dutyTypeId === assistantId,
-        );
-        const slot = slots.find((s) => {
-          const existing = result.find((a) => a.dutySlotId === s.id);
-          return !existing?.fixed && (existing == null || !isStep9Assignment(exam, existing));
-        });
-        if (!slot || !canAssignTeacherToSlot(exam, result, teacher, slot)) continue;
+        // 부감독 슬롯을 먼저, 그다음 복도감독 슬롯을 본다. 규칙을 통과하는 첫 슬롯을 쓴다.
+        const slot = nutritionTypeIds
+          .flatMap((typeId) =>
+            exam.dutySlots.filter(
+              (s) => s.date === date && s.period === NUTRITION_PERIOD && s.dutyTypeId === typeId,
+            ),
+          )
+          .find((s) => {
+            const existing = result.find((a) => a.dutySlotId === s.id);
+            if (existing?.fixed || (existing != null && isStep9Assignment(exam, existing))) return false;
+            return canAssignTeacherToSlot(exam, result, teacher, s);
+          });
+        if (!slot) continue;
 
         const existing = result.find((a) => a.dutySlotId === slot.id);
         if (existing) {

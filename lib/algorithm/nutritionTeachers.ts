@@ -4,6 +4,25 @@ export function isNutritionTeacher(t: Teacher): boolean {
   return t.roleType === "영양교사";
 }
 
+/** C9: 영양교사가 맡을 수 있는 감독 종류 (앞쪽을 먼저 쓴다) */
+export const NUTRITION_DUTY_NAMES = ["부감독", "복도감독"] as const;
+/** C9: 영양교사가 감독하는 교시 */
+export const NUTRITION_PERIOD = 2;
+/** 화면·메시지용: "부감독·복도감독" */
+export const NUTRITION_DUTY_LABEL = NUTRITION_DUTY_NAMES.join("·");
+
+export function isNutritionDutyName(name: string | undefined): boolean {
+  return name != null && (NUTRITION_DUTY_NAMES as readonly string[]).includes(name);
+}
+
+/** 시험에 있는 영양교사 감독 종류 id, NUTRITION_DUTY_NAMES 순서대로 */
+export function nutritionDutyTypeIds(exam: Exam): string[] {
+  return NUTRITION_DUTY_NAMES.flatMap((name) => {
+    const id = exam.dutyTypes.find((d) => d.name === name)?.id;
+    return id ? [id] : [];
+  });
+}
+
 export function examDates(exam: Exam): string[] {
   return Array.from(new Set(exam.dutySlots.map((s) => s.date))).sort();
 }

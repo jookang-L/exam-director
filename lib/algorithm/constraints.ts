@@ -8,11 +8,17 @@ import type {
   TeacherTimetable,
 } from "@/lib/types";
 import { teacherBlockedByExamSubject } from "./examSubjectRules";
-import { isNutritionTeacher, nutritionTeacherDates } from "./nutritionTeachers";
+import {
+  isNutritionDutyName,
+  isNutritionTeacher,
+  NUTRITION_DUTY_LABEL,
+  NUTRITION_PERIOD,
+  nutritionTeacherDates,
+} from "./nutritionTeachers";
 import { classNumbersForRoomId } from "@/lib/roomClassMap";
 import { weekdayKo } from "@/lib/utils";
 import type { AssignmentIndexes, ExamLookups } from "./constraintIndexes";
-import { periodKey } from "./constraintIndexes";
+import { isChiefOrAssistantDutyName, periodKey, roomTimeKey } from "./constraintIndexes";
 
 export type ConstraintContext = {
   exam: Exam;
@@ -492,7 +498,7 @@ export function checkHomeroomOwnClass(
   };
 }
 
-// C9: 영양교사는 지정된 2일, 2교시 부감독만 (교사당 1회/일, 전체 2일).
+// C9: 영양교사는 지정된 2일, 2교시 부감독 또는 복도감독만 (교사당 1회/일, 전체 2일).
 export function checkNutritionTeacherRules(
   ctx: ConstraintContext,
   slot: DutySlot,
@@ -501,17 +507,23 @@ export function checkNutritionTeacherRules(
   if (!isNutritionTeacher(teacher)) return OK;
 
   const dt = findDutyType(ctx.exam, slot.dutyTypeId);
-  if (!isAssistant(dt)) {
+  if (!isNutritionDutyName(dt?.name)) {
     const dutyName = dt?.name ?? "감독";
     return {
       ok: false,
-      reason: { code: "C9", message: `영양교사는 부감독만 맡을 수 있습니다 (${dutyName} 불가)` },
+      reason: {
+        code: "C9",
+        message: `영양교사는 ${NUTRITION_DUTY_LABEL}만 맡을 수 있습니다 (${dutyName} 불가)`,
+      },
     };
   }
-  if (slot.period !== 2) {
+  if (slot.period !== NUTRITION_PERIOD) {
     return {
       ok: false,
-      reason: { code: "C9", message: "영양교사는 2교시 부감독만 가능합니다" },
+      reason: {
+        code: "C9",
+        message: `영양교사는 ${NUTRITION_PERIOD}교시 ${NUTRITION_DUTY_LABEL}만 가능합니다`,
+      },
     };
   }
 
@@ -527,7 +539,7 @@ export function checkNutritionTeacherRules(
       ok: false,
       reason: {
         code: "C9",
-        message: `영양교사는 지정된 날짜(${allowedDates.join(", ")}) 2교시 부감독만 가능합니다`,
+        message: `영양교사는 지정된 날짜(${allowedDates.join(", ")}) ${NUTRITION_PERIOD}교시 ${NUTRITION_DUTY_LABEL}만 가능합니다`,
       },
     };
   }
@@ -560,11 +572,133 @@ export function checkNutritionTeacherRules(
   if (totalCount > 2) {
     return {
       ok: false,
-      reason: { code: "C9", message: "영양교사는 전체 일정에서 2일(2교시 부감독)만 가능합니다" },
+      reason: {
+        code: "C9",
+        message: `영양교사는 전체 일정에서 2일(${NUTRITION_PERIOD}교시 ${NUTRITION_DUTY_LABEL})만 가능합니다`,
+      },
     };
   }
 
   return OK;
+}
+
+function isChiefOrAssistantSlot(ctx: ConstraintContext, slot: DutySlot): boolean {
+  return isChiefOrAssistantDutyName(dutyTypeFromCtx(ctx, slot.dutyTypeId)?.name);
+}
+
+/** 교사가 이 날 이 교시에 맡은 슬롯들 (평가 중인 슬롯 제외) */
+function teacherSlotsAt(
+  ctx: ConstraintContext,
+  teacher: Teacher,
+  date: string,
+  period: number,
+  excludeSlotId: string,
+): DutySlot[] {
+  if (ctx.indexes) {
+    // 같은 교시에 두 슬롯이 잡힌 잘못된 상태(CC 위반)에서도 배정 목록 경로와 같게 보도록,
+    // 교시별 색인(한 칸만 기억)이 아니라 그날 배정 전체 색인에서 고른다.
+    const out: DutySlot[] = [];
+    for (const id of ctx.indexes.teacherDaySlotIds.get(teacher.id)?.get(date) ?? []) {
+      if (id === excludeSlotId) continue;
+      const s = slotFromCtx(ctx, id);
+      if (s && s.period === period) out.push(s);
+    }
+    return out;
+  }
+  const out: DutySlot[] = [];
+  for (const a of ctx.assignments) {
+    if (a.teacherId !== teacher.id || a.dutySlotId === excludeSlotId) continue;
+    const s = slotFromCtx(ctx, a.dutySlotId);
+    if (s && s.date === date && s.period === period) out.push(s);
+  }
+  return out;
+}
+
+/**
+ * C11: 정·부감독을 맡은 교사는 같은 날 바로 앞·뒤 교시에 정·부감독을 맡을 수 없다.
+ * 복도·자습 등 다른 감독은 앞뒤 교시에 와도 된다 (정·부 → 복도, 복도 → 정·부 모두 가능).
+ */
+export function checkConsecutiveChiefAssistant(
+  ctx: ConstraintContext,
+  slot: DutySlot,
+  teacher: Teacher,
+): ConstraintCheck {
+  if (!isChiefOrAssistantSlot(ctx, slot)) return OK;
+  for (const period of [slot.period - 1, slot.period + 1]) {
+    const adjacent = teacherSlotsAt(ctx, teacher, slot.date, period, slot.id).find((s) =>
+      isChiefOrAssistantSlot(ctx, s),
+    );
+    if (!adjacent) continue;
+    const name = dutyTypeFromCtx(ctx, adjacent.dutyTypeId)?.name ?? "정·부감독";
+    return {
+      ok: false,
+      reason: {
+        code: "C11",
+        message: `${period}교시에 ${name}을 맡아 이어지는 교시에는 정·부감독을 맡을 수 없습니다 (복도·자습은 가능)`,
+      },
+    };
+  }
+  return OK;
+}
+
+function chiefAssistantSlotIdsInRoom(ctx: ConstraintContext, slot: DutySlot): string[] {
+  if (ctx.lookups) {
+    return (
+      ctx.lookups.chiefAssistantSlotIdsByRoomTime.get(roomTimeKey(slot.date, slot.period, slot.roomId)) ??
+      []
+    );
+  }
+  return ctx.exam.dutySlots
+    .filter(
+      (s) =>
+        s.date === slot.date &&
+        s.period === slot.period &&
+        s.roomId === slot.roomId &&
+        isChiefOrAssistantSlot(ctx, s),
+    )
+    .map((s) => s.id);
+}
+
+function slotHolderId(ctx: ConstraintContext, dutySlotId: string): string | undefined {
+  if (ctx.indexes) return ctx.indexes.slotTeacher.get(dutySlotId);
+  return ctx.assignments.find((a) => a.dutySlotId === dutySlotId)?.teacherId;
+}
+
+function teacherById(ctx: ConstraintContext, id: string): Teacher | undefined {
+  return ctx.lookups?.teacherById.get(id) ?? ctx.exam.teachers.find((t) => t.id === id);
+}
+
+/**
+ * C12: 같은 고사실·같은 교시의 정·부감독은 남녀 혼성이어야 한다.
+ * 그 고사실의 정·부 자리가 이 배정으로 모두 찰 때만 판정한다 (빈자리가 남으면 아직 혼성으로 채울 수 있다).
+ * 성별이 비어 있는 교사가 한 명이라도 있으면 판정하지 않는다.
+ */
+export function checkChiefAssistantGenderMix(
+  ctx: ConstraintContext,
+  slot: DutySlot,
+  teacher: Teacher,
+): ConstraintCheck {
+  if (!teacher.gender || !isChiefOrAssistantSlot(ctx, slot)) return OK;
+  const others = chiefAssistantSlotIdsInRoom(ctx, slot).filter((id) => id !== slot.id);
+  if (others.length === 0) return OK;
+  const partners: Teacher[] = [];
+  for (const id of others) {
+    const holderId = slotHolderId(ctx, id);
+    if (!holderId) return OK;
+    const partner = teacherById(ctx, holderId);
+    if (!partner?.gender) return OK;
+    partners.push(partner);
+  }
+  if (partners.some((p) => p.gender !== teacher.gender)) return OK;
+  return {
+    ok: false,
+    reason: {
+      code: "C12",
+      message: `같은 고사실 정·부감독이 모두 ${teacher.gender}입니다 (${partners
+        .map((p) => p.name)
+        .join(", ")}) — 남녀 혼성으로 배정해야 합니다`,
+    },
+  };
 }
 
 export const ALL_CHECKS: Array<(
@@ -583,6 +717,8 @@ export const ALL_CHECKS: Array<(
   checkNutritionTeacherRules,
   checkC7DailyLimit,
   checkC7Buffer,
+  checkConsecutiveChiefAssistant,
+  checkChiefAssistantGenderMix,
 ];
 
 /** 통과 여부만 필요할 때 — 첫 실패에서 멈춘다. evaluateAll(...).ok 와 결과가 같다. */

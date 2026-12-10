@@ -100,8 +100,8 @@ export function planSlotSwap(exam: Exam, slotIdA: string, slotIdB: string): Slot
   }
 
   const exceptionMessages = sides.flatMap((side) => {
-    const { c4, c7b, c8 } = side.evaluation;
-    return [...c4, ...c7b, ...c8].map(
+    const { c4, c7b, c8, chiefAssistant } = side.evaluation;
+    return [...c4, ...c7b, ...c8, ...chiefAssistant].map(
       (reason) =>
         `[${reason.code}] ${side.teacher.name} → ${slotLabel(exam, side.toSlot)}: ${reason.message}`,
     );

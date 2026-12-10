@@ -350,8 +350,9 @@ const mixedTeachers: Teacher[] = [
   { id: "z2", name: "신규2", subject: "", roleType: "정교사", previousFatigueScore: 0 },
 ];
 const mixedSlots: DutySlot[] = [];
+// 1·3교시: 이 검사는 신규 교사 목표치를 보는 것이라, 정·부 연속 금지(C11)에 걸리지 않게 교시를 띄운다.
 for (const date of ["2026-06-01", "2026-06-02"]) {
-  for (const period of [1, 2]) {
+  for (const period of [1, 3]) {
     for (const roomId of ["r1", "r2"]) {
       mixedSlots.push({
         id: `${date}-${period}-${roomId}`,
@@ -395,9 +396,9 @@ for (const duty of freshDuty) {
 
 const cappedExcludes = ["z1", "z2"].flatMap((teacherId) =>
   [
-    ["2026-06-01", 2],
+    ["2026-06-01", 3],
     ["2026-06-02", 1],
-    ["2026-06-02", 2],
+    ["2026-06-02", 3],
   ].map(([date, period]) => ({
     id: `ex-${teacherId}-${date}-${period}`,
     teacherId,
@@ -591,9 +592,10 @@ for (const teacher of sample.teachers) {
 }
 const sampleScore = scoreSolverResult(sample, solved, samplePlan);
 assert.ok(Math.abs(sampleTargetSum - sampleActualSum) < 1e-6);
-assert.ok(Math.abs(sampleTargetSum - 25820) < 1e-6);
-assert.ok(Math.abs(sampleScore.maxTargetExcess - 119.65201465201505) < 1e-6);
-assert.ok(Math.abs(sampleScore.targetSSD - 1033100.7326007332) < 1e-4);
+// C11(정·부 연속 금지) 도입으로 교사가 모자란 샘플에서 배정 462→455건, 목표 합 25820→25740.
+assert.ok(Math.abs(sampleTargetSum - 25740) < 1e-6);
+assert.ok(Math.abs(sampleScore.maxTargetExcess - 111.19047619047603) < 1e-6);
+assert.ok(Math.abs(sampleScore.targetSSD - 987623.8095238097) < 1e-4);
 
 console.log(
   JSON.stringify(

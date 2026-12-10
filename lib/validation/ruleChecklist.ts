@@ -52,7 +52,19 @@ export const FINAL_RULE_CATALOG: Array<{
   {
     code: "C9",
     label: "C9",
-    description: "영양교사 — 지정 2일·2교시 부감독, 1회/일, 전체 2일",
+    description: "영양교사 — 지정 2일·2교시 부감독 또는 복도감독, 1회/일, 전체 2일",
+    required: true,
+  },
+  {
+    code: "C11",
+    label: "C11",
+    description: "정·부감독 — 같은 날 이어지는 교시에 연속 정·부감독 불가 (복도·자습은 가능)",
+    required: true,
+  },
+  {
+    code: "C12",
+    label: "C12",
+    description: "정·부감독 — 같은 고사실 정·부는 남녀 혼성 (STEP 4 성별 입력 교사만)",
     required: true,
   },
   {

@@ -1,5 +1,10 @@
 import type { Assignment, DutySlot, Exam } from "@/lib/types";
-import { nutritionTeacherSchedule } from "@/lib/algorithm/nutritionTeachers";
+import {
+  NUTRITION_DUTY_LABEL,
+  NUTRITION_PERIOD,
+  nutritionDutyTypeIds,
+  nutritionTeacherSchedule,
+} from "@/lib/algorithm/nutritionTeachers";
 import { isManualOverrideReason } from "@/lib/algorithm/manualAssignValidation";
 import { dateWithWeekday } from "@/lib/utils";
 
@@ -79,10 +84,10 @@ export function checkC2Compliance(exam: Exam, assignments: Assignment[]): string
   return failures;
 }
 
-/** C9: 영양교사 지정 2일·2교시 부감독 배정 완료 */
+/** C9: 영양교사 지정 2일·2교시 부감독 또는 복도감독 배정 완료 */
 export function checkC9ScheduleCompliance(exam: Exam, assignments: Assignment[]): string[] {
-  const assistantId = findDutyTypeIdByName(exam, "부감독");
-  if (!assistantId) return [];
+  const typeIds = new Set(nutritionDutyTypeIds(exam));
+  if (typeIds.size === 0) return [];
 
   const failures: string[] = [];
   const schedule = nutritionTeacherSchedule(exam);
@@ -97,12 +102,14 @@ export function checkC9ScheduleCompliance(exam: Exam, assignments: Assignment[])
         return (
           slot != null &&
           slot.date === date &&
-          slot.period === 2 &&
-          slot.dutyTypeId === assistantId
+          slot.period === NUTRITION_PERIOD &&
+          typeIds.has(slot.dutyTypeId)
         );
       });
       if (!ok) {
-        failures.push(`${teacher.name}: ${dateWithWeekday(date)} 2교시 부감독 미배정`);
+        failures.push(
+          `${teacher.name}: ${dateWithWeekday(date)} ${NUTRITION_PERIOD}교시 ${NUTRITION_DUTY_LABEL} 미배정`,
+        );
       }
     }
   }

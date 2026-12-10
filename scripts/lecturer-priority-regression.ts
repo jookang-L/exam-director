@@ -142,8 +142,9 @@ assert.equal(has("L1", "2026-06-01", 4), true);
 assert.equal(has("L1", "2026-06-02", 2), true);
 assert.equal(has("L2", "2026-06-02", 2), false, "L2는 6/2 하루 전체 제외");
 assert.equal(has("L2", "2026-06-01", 4), false, "L2는 4교시 정규 수업이 있다");
-assert.equal(has("L2", "2026-06-01", 2), true);
+// C11: 2·3교시 부감독은 연속이라 둘 중 하나만 맡는다 (늦은 교시부터 채우므로 3교시).
 assert.equal(has("L2", "2026-06-01", 3), true);
+assert.equal(has("L2", "2026-06-01", 2), false, "C11 — 3교시 부감독 바로 앞 교시는 비운다");
 assertAllValid(exam2, r2);
 
 // 허용 조건이 부감독을 포함하지 않으면 배정하지 않고, 포함하면 배정한다.
@@ -165,14 +166,14 @@ assert.equal(
   buildLecturerPriorityAssignments(assistantAllowed).filter(
     (a) => a.teacherId === "L1" && slotOf(assistantAllowed, a.dutySlotId).date === "2026-06-01",
   ).length,
-  3,
+  2, // C11 — 2·3·4교시 중 이어지지 않는 4·2교시만
 );
 
-// ── 3. 강사에게 1교시는 아예 주지 않는다 (2~4교시만) ─────────────────────────────────────
+// ── 3. 강사에게 1교시는 아예 주지 않는다 (2~4교시만, C11로 연속 부감독은 빼서 2·4교시) ──────────
 const fourPeriods = (extra: string[] = []) =>
   [1, 2, 3, 4].map((p) => `s${p}:2026-06-01:${p}:assistant`).concat(extra);
 const exam3 = smallExam([t3("L1")], fourPeriods());
-assert.deepEqual(periodsOf(exam3, buildLecturerPriorityAssignments(exam3)), [2, 3, 4]);
+assert.deepEqual(periodsOf(exam3, buildLecturerPriorityAssignments(exam3)), [2, 4]);
 // 가능한 교시가 줄어도 1교시를 채우지 않는다 (3교시 제외 → 2·4교시만).
 const exam3b = smallExam([t3("L1")], fourPeriods());
 exam3b.excludes = [{ id: "x3", teacherId: "L1", date: "2026-06-01", period: 3 }];
@@ -180,16 +181,16 @@ assert.deepEqual(periodsOf(exam3b, buildLecturerPriorityAssignments(exam3b)), [2
 // 1교시에만 시험이 있는 날은 아무도 배정하지 않는다.
 const exam3c = smallExam([t3("L1"), t3("L2")], ["p:2026-06-01:1:assistant", "q:2026-06-01:1:assistant"]);
 assert.deepEqual(buildLecturerPriorityAssignments(exam3c), []);
-// 강사가 여럿이어도 각자 2~4교시가 된다.
+// 강사가 여럿이어도 각자 2·4교시가 된다.
 const exam3d = smallExam(
   [t3("L1"), t3("L2")],
   [1, 2, 3, 4].flatMap((p) => [`s${p}a:2026-06-01:${p}:assistant`, `s${p}b:2026-06-01:${p}:assistant`]),
 );
 const r3d = buildLecturerPriorityAssignments(exam3d);
-for (const id of ["L1", "L2"]) assert.deepEqual(periodsOf(exam3d, r3d, id), [2, 3, 4]);
-// 교시가 5개인 학교에서 하루 3교시 한도에 걸리면 늦은 교시부터 채운다 (1교시 제외 → 3~5교시).
+for (const id of ["L1", "L2"]) assert.deepEqual(periodsOf(exam3d, r3d, id), [2, 4]);
+// 교시가 5개인 학교에서는 늦은 교시부터 채운다 (1교시 제외, C11로 연속 제외 → 5·3교시).
 const exam3e = smallExam([t3("L1")], [1, 2, 3, 4, 5].map((p) => `s${p}:2026-06-01:${p}:assistant`));
-assert.deepEqual(periodsOf(exam3e, buildLecturerPriorityAssignments(exam3e)), [3, 4, 5]);
+assert.deepEqual(periodsOf(exam3e, buildLecturerPriorityAssignments(exam3e)), [3, 5]);
 
 // ── 4. 공급 부족: 강사 3명, 교시마다 부감독 1칸 → 한 명에게 몰리지 않고 돌아가며 ────────────
 const exam4 = smallExam(
@@ -229,8 +230,20 @@ const r5 = buildLecturerPriorityAssignments(exam5);
 assert.equal(r5.some((a) => a.dutySlotId === "a1"), false, "고정 배정된 슬롯은 쓰지 않는다");
 assert.equal(r5.some((a) => a.dutySlotId === "b1"), false);
 assert.equal(periodsOf(exam5, r5).filter((p) => p === 3).length, 0, "이미 3교시에 배정된 강사는 3교시에 또 배정하지 않는다");
-assert.ok(r5.some((a) => a.dutySlotId === "a2"), "남은 2교시 슬롯은 배정한다");
+assert.deepEqual(r5, [], "C11 — 3교시 부감독인 강사는 바로 앞뒤 2·4교시 부감독을 받지 않는다");
 assertAllValid(exam5, r5);
+// 4교시를 이미 맡은 강사는 3교시는 건너뛰고, 고정되지 않은 남은 2교시 슬롯을 받는다.
+const exam5d = smallExam(
+  [t3("L1"), teacher("T1", "정교사")],
+  ["a1:2026-06-01:2:assistant", "a2:2026-06-01:2:assistant", "b1:2026-06-01:3:assistant", "c1:2026-06-01:4:assistant"],
+);
+exam5d.assignments = [
+  { id: "f1", teacherId: "T1", dutySlotId: "a1", fixed: true },
+  { id: "f2", teacherId: "L1", dutySlotId: "c1", fixed: true },
+];
+const r5d = buildLecturerPriorityAssignments(exam5d);
+assert.deepEqual(r5d.map((a) => a.dutySlotId), ["a2"], "남은 2교시 슬롯은 배정하고 3교시는 C11로 건너뛴다");
+assertAllValid(exam5d, r5d);
 
 // STEP 9 우선 배정 슬롯은 쓰지 않는다.
 const exam5b = smallExam(
@@ -297,7 +310,8 @@ assert.equal(withLecturerPeriodRule(lpExam).lecturerBlockedPeriods?.[0], 1);
 assert.equal(lpExam.lecturerBlockedPeriods, undefined, "원본 시험은 바뀌지 않는다");
 
 // 강사가 유일한 후보여도 1교시 슬롯은 비워 둔다. 제한이 없으면 강사가 채운다.
-const onlyLecturer = smallExam([t3("L1")], ["a1:2026-06-01:1:assistant", "a2:2026-06-01:2:assistant"]);
+// (두 슬롯은 C11에 걸리지 않게 1·3교시로 둔다.)
+const onlyLecturer = smallExam([t3("L1")], ["a1:2026-06-01:1:assistant", "a2:2026-06-01:3:assistant"]);
 const solvedPlain = runSolver(onlyLecturer, { seed: 1 });
 assert.deepEqual(solvedPlain.assignments.map((a) => a.dutySlotId).sort(), ["a1", "a2"]);
 const solvedRuled = runSolver(withLecturerPeriodRule(onlyLecturer), { seed: 1 });

@@ -106,16 +106,7 @@ export function buildLecturerPriorityAssignments(exam: Exam): Assignment[] {
         fixed: true,
       };
       assignments.push(assignment);
-      applyAssignmentToIndexes(
-        lecturer.id,
-        slot.id,
-        1,
-        indexes.teacherPeriodSlot,
-        indexes.healthTeacherByPeriod,
-        indexes.teacherDaySlotIds,
-        lookups,
-        exam,
-      );
+      applyAssignmentToIndexes(lecturer.id, slot.id, 1, indexes, lookups, exam);
       countByLecturer.set(lecturer.id, (countByLecturer.get(lecturer.id) ?? 0) + 1);
       created.push(assignment);
     }

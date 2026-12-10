@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { StepNavButtons } from "@/components/wizard/WizardFrame";
 import { Plus, Trash2, Upload } from "lucide-react";
-import { newId, type Grade, type RoleType, type Teacher } from "@/lib/types";
+import { GENDERS, newId, type Gender, type Grade, type RoleType, type Teacher } from "@/lib/types";
 import { readCsvFile, readExcelFile, type SheetPreview } from "@/lib/io/excel";
 import {
   Select,
@@ -34,6 +34,7 @@ export default function TeachersPage() {
     담임학년: 3,
     담임반: 4,
     누적피로도: 5,
+    성별: 6,
   });
   const [headerRow, setHeaderRow] = React.useState(0);
 
@@ -73,6 +74,7 @@ export default function TeachersPage() {
       const grade = Number(row[mapping["담임학년"]]);
       const klass = Number(row[mapping["담임반"]]);
       const fatigue = Number(row[mapping["누적피로도"]]);
+      const gender = parseGender(row[mapping["성별"]]);
       const dupCount = (nameCount.get(name) ?? 0) + 1;
       nameCount.set(name, dupCount);
       created.push({
@@ -80,6 +82,7 @@ export default function TeachersPage() {
         name,
         subject,
         roleType,
+        gender,
         homeroomGrade: [1, 2, 3].includes(grade) ? (grade as Grade) : undefined,
         homeroomClass: Number.isFinite(klass) && klass > 0 ? klass : undefined,
         previousFatigueScore: Number.isFinite(fatigue) ? fatigue : 0,
@@ -114,6 +117,7 @@ export default function TeachersPage() {
   };
 
   const dupNames = countDuplicates(exam.teachers);
+  const missingGender = exam.teachers.filter((t) => !t.gender).length;
 
   return (
     <div className="max-w-6xl space-y-6">
@@ -128,13 +132,14 @@ export default function TeachersPage() {
         <CardHeader>
           <CardTitle>파일 업로드</CardTitle>
           <CardDescription>
-            컬럼 순서: 이름 · 교과 · 역할 · 담임학년 · 담임반 · 누적피로도 (자유롭게 매핑 가능).
+            컬럼 순서: 이름 · 교과 · 역할 · 담임학년 · 담임반 · 누적피로도 · 성별 (자유롭게 매핑 가능).
             누적피로도는 정·부 100, 자습·수업 30 점수 척도와 동일하게 입력하세요.
             교과는 쉼표(,)로 여러 과목 입력 가능 (예: 공통국어1, 화법과작문). 시험표와
             띄어쓰기나 Ⅰ/1 표기가 달라도 같은 과목으로 봅니다.
             역할이 <strong>강사</strong>인 교사는 자동 배정에서 <strong>부감독</strong>만 배정되며(C4), 하루 최대 3교시입니다. 가운데 교시 자습·복도감독 조건(C7b)은 면제됩니다.
             STEP 12 수동 수정에서는 확인을 거쳐 정감독·자습감독에도 예외로 배정할 수 있습니다.
-            <strong>영양교사</strong>는 전체 일정에서 <strong>2교시 부감독</strong>을 교사당 연속 2일만 맡습니다(C9).
+            <strong>영양교사</strong>는 전체 일정에서 <strong>2교시 부감독 또는 복도감독</strong>을 교사당 연속 2일만 맡습니다(C9).
+            <strong>성별</strong>(남·여)은 같은 고사실 정·부감독을 남녀 혼성으로 짝짓는 데 씁니다(C12). 성별이 비어 있는 교사는 이 규칙에서 빠집니다.
             <strong>평가담당</strong>은 자동 배정에서 빠지며, STEP 12에서 직접 배정할 수 있습니다.
           </CardDescription>
         </CardHeader>
@@ -174,7 +179,7 @@ export default function TeachersPage() {
 
               <SheetPreviewTable rows={previews[activeSheet].rows} headerRowIndex={headerRow} />
 
-              <div className="grid grid-cols-1 md:grid-cols-7 gap-2 items-end">
+              <div className="grid grid-cols-1 md:grid-cols-8 gap-2 items-end">
                 <div>
                   <label className="text-xs text-muted-foreground">헤더 행</label>
                   <Input
@@ -185,7 +190,7 @@ export default function TeachersPage() {
                     className="h-8"
                   />
                 </div>
-                {(["이름", "교과", "역할", "담임학년", "담임반", "누적피로도"] as const).map((k) => (
+                {(["이름", "교과", "역할", "담임학년", "담임반", "누적피로도", "성별"] as const).map((k) => (
                   <div key={k}>
                     <label className="text-xs text-muted-foreground">{k} 컬럼</label>
                     <Input
@@ -222,6 +227,11 @@ export default function TeachersPage() {
                   동명이인 발견: {dupNames.join(", ")}
                 </CardDescription>
               ) : null}
+              {exam.teachers.length > 0 && missingGender > 0 ? (
+                <CardDescription className="text-amber-600">
+                  성별 미입력 {missingGender}명 — 이 교사들은 정·부감독 남녀 혼성 규칙(C12)에서 빠집니다.
+                </CardDescription>
+              ) : null}
             </div>
             <div className="flex gap-2">
               <Button variant="outline" size="sm" onClick={addManual}>
@@ -244,6 +254,7 @@ export default function TeachersPage() {
                     <th className="p-2">이름</th>
                     <th className="p-2">교과</th>
                     <th className="p-2">역할</th>
+                    <th className="p-2">성별</th>
                     <th className="p-2">담임</th>
                     <th className="p-2">이전 피로도</th>
                     <th className="p-2 w-12"></th>
@@ -282,6 +293,12 @@ export default function TeachersPage() {
                             ))}
                           </SelectContent>
                         </Select>
+                      </td>
+                      <td className="p-2">
+                        <GenderToggle
+                          value={t.gender}
+                          onChange={(gender) => m.upsertTeacher({ ...t, gender })}
+                        />
                       </td>
                       <td className="p-2 whitespace-nowrap">
                         <Input
@@ -346,6 +363,42 @@ export default function TeachersPage() {
       </Card>
 
       <StepNavButtons currentPath="teachers" />
+    </div>
+  );
+}
+
+/** 엑셀 성별 칸: 남/남자/남성/M, 여/여자/여성/F. 그 밖의 값은 미입력. */
+function parseGender(raw: unknown): Gender | undefined {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (!s) return undefined;
+  if (["남", "남자", "남성", "m", "male"].includes(s)) return "남";
+  if (["여", "여자", "여성", "f", "female"].includes(s)) return "여";
+  return undefined;
+}
+
+/** 남·여 토글. 선택된 쪽을 다시 누르면 미입력으로 되돌린다. */
+function GenderToggle({
+  value,
+  onChange,
+}: {
+  value: Gender | undefined;
+  onChange: (gender: Gender | undefined) => void;
+}) {
+  return (
+    <div className="inline-flex rounded-md border" role="group" aria-label="성별">
+      {GENDERS.map((g) => (
+        <button
+          key={g}
+          type="button"
+          aria-pressed={value === g}
+          onClick={() => onChange(value === g ? undefined : g)}
+          className={`h-8 w-9 text-sm first:rounded-l-md last:rounded-r-md ${
+            value === g ? "bg-primary text-primary-foreground" : "hover:bg-muted"
+          }`}
+        >
+          {g}
+        </button>
+      ))}
     </div>
   );
 }

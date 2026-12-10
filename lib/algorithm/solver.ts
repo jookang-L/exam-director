@@ -11,6 +11,7 @@ import {
   applyAssignmentToIndexes,
   buildAssignmentIndexes,
   buildExamLookups,
+  isChiefOrAssistantDutyName,
   type ExamLookups,
   type AssignmentIndexes,
 } from "./constraintIndexes";
@@ -244,16 +245,7 @@ function bumpAssignmentCache(
     cache.assistant.set(teacherId, (cache.assistant.get(teacherId) ?? 0) + sign);
   }
 
-  applyAssignmentToIndexes(
-    teacherId,
-    dutySlotId,
-    sign,
-    indexes.teacherPeriodSlot,
-    indexes.healthTeacherByPeriod,
-    indexes.teacherDaySlotIds,
-    lookups,
-    exam,
-  );
+  applyAssignmentToIndexes(teacherId, dutySlotId, sign, indexes, lookups, exam);
 }
 
 function sortCandidatesByScore(
@@ -529,13 +521,33 @@ function tryBacktrack(
     if (mutableSlotIds && !mutableSlotIds.has(a.dutySlotId)) continue;
     const aSlot = lookups.slotById.get(a.dutySlotId);
     if (!aSlot) continue;
+    // 다른 날의 배정을 비워도 막힌 슬롯의 후보는 생기지 않는다 — 배정에 따라 바뀌는 규칙
+    // (CC·C1 같은 교시, C7·C7b·C11 같은 날, C12 같은 고사실)은 모두 같은 날 안의 일이다.
+    // 예외는 전체 일정 2일을 세는 영양교사(C9)뿐이다.
+    if (aSlot.date !== blocked.date && !isNutritionTeacherId(lookups, a.teacherId)) continue;
     const removed = assignments.splice(i, 1)[0];
     bumpAssignmentCache(cache, exam, removed.teacherId, aSlot.dutyTypeId, -1, indexes, lookups, aSlot.id);
     const cands = candidatesFor(ctx, blocked, candidateTeachers);
     if (cands.length > 0) {
       const freedCands = candidatesFor(ctx, aSlot, candidateTeachers);
       const otherFreedCands = freedCands.filter((t) => t.id !== removed.teacherId);
-      if (otherFreedCands.length > 0) {
+      const usable =
+        otherFreedCands.length > 0 &&
+        (!isSameChiefAssistantGroup(lookups, blocked, aSlot) ||
+          canFillBothSeats(
+            exam,
+            ctx,
+            assignments,
+            cache,
+            indexes,
+            lookups,
+            blocked,
+            aSlot,
+            cands,
+            candidateTeachers,
+            removed.teacherId,
+          ));
+      if (usable) {
         return aSlot;
       }
     }
@@ -543,6 +555,51 @@ function tryBacktrack(
     bumpAssignmentCache(cache, exam, removed.teacherId, aSlot.dutyTypeId, 1, indexes, lookups, aSlot.id);
   }
   return null;
+}
+
+function isNutritionTeacherId(lookups: ExamLookups, teacherId: string): boolean {
+  return lookups.teacherById.get(teacherId)?.roleType === "영양교사";
+}
+
+/** 같은 날·교시·고사실의 정·부감독 슬롯끼리인지 (C12 짝) */
+function isSameChiefAssistantGroup(lookups: ExamLookups, a: DutySlot, b: DutySlot): boolean {
+  if (a.date !== b.date || a.period !== b.period || a.roomId !== b.roomId) return false;
+  return (
+    isChiefOrAssistantDutyName(dutyTypeName(lookups, a.dutyTypeId)) &&
+    isChiefOrAssistantDutyName(dutyTypeName(lookups, b.dutyTypeId))
+  );
+}
+
+/**
+ * 막힌 정·부 슬롯의 짝(같은 고사실·교시의 정·부 자리)을 비웠을 때, 두 자리를 실제로 함께 채울 수 있는지.
+ * 짝을 비우면 혼성(C12) 검사가 잠시 풀려 양쪽 모두 후보가 생겨 보이지만, 막힌 자리에 누구를 넣어도
+ * 비운 자리가 다시 막히면(같은 성별만 남음, 한 사람뿐, 보건교사 둘 등) 되돌리기만 낭비된다.
+ * 막힌 자리에 후보를 한 명씩 넣어 보고, 비운 자리에 (비워진 교사 말고) 들어갈 사람이 있는지 본다.
+ */
+function canFillBothSeats(
+  exam: Exam,
+  ctx: ConstraintContext,
+  assignments: Assignment[],
+  cache: AssignmentCache,
+  indexes: AssignmentIndexes,
+  lookups: ExamLookups,
+  blocked: DutySlot,
+  freed: DutySlot,
+  blockedCands: Teacher[],
+  candidateTeachers: Teacher[],
+  removedTeacherId: string,
+): boolean {
+  for (const c of blockedCands) {
+    assignments.push({ id: "__probe", teacherId: c.id, dutySlotId: blocked.id, fixed: false });
+    bumpAssignmentCache(cache, exam, c.id, blocked.dutyTypeId, 1, indexes, lookups, blocked.id);
+    const refillable = candidateTeachers.some(
+      (t) => t.id !== removedTeacherId && isAllowedByAll(ctx, freed, t),
+    );
+    assignments.pop();
+    bumpAssignmentCache(cache, exam, c.id, blocked.dutyTypeId, -1, indexes, lookups, blocked.id);
+    if (refillable) return true;
+  }
+  return false;
 }
 
 function c7PostProcess(

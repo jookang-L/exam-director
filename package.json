@@ -14,7 +14,8 @@
     "test:swap": "tsx scripts/slot-swap-regression.ts",
     "test:sheet": "tsx scripts/supervision-sheet-regression.ts",
     "test:day": "tsx scripts/day-export-regression.ts",
-    "test:hall": "tsx scripts/hall-duty-regression.ts"
+    "test:hall": "tsx scripts/hall-duty-regression.ts",
+    "test:pair": "tsx scripts/chief-assistant-rules-regression.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "6.1.0",
