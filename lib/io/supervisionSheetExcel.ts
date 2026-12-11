@@ -20,10 +20,15 @@ import { downloadBlob, weekdayKo } from "@/lib/utils";
  * - AI감독심화버전: 정·부감독이 있는 고사실의 복도감독은 그 교시 블록 아래에 「복도」 줄을 한 줄 더 두고,
  *   복도감독이 맡는 시험 고사실 열을 병합해 이름을 적는다 (hallDutyPosts.ts 규칙).
  *   1학년 시험이 같은 교시에 있어 1-11 복도감독이 맡는 4층 특별실 열에는 「1-11」만 적는다.
+ *   사이트에서 복도감독 위치를 그 복도가 맡는 고사실로 옮겨 둔 경우(예: 1-11 → 1-10)도 같은 묶음으로 본다
+ *   (4층 칸에는 실제 위치 「1-10」을 적는다).
  *
- * 「파일 내보내기 3」(SUBJECT_SHEET_OPTIONS)은 같은 양식에 두 가지만 다르다.
+ * 「파일 내보내기 3」(SUBJECT_SHEET_OPTIONS)은 같은 양식에 아래만 다르다.
  * - 과목 줄 남색 칸에 시험 교과명을 흰색 굵은 글씨로 적는다. 칸이 좁으면 양옆의 빈 칸을 붙여 병합한다 (layoutExamLabels).
  * - 시험도 감독 칸도 없는 학년(예: 3학년)은 열을 통째로 뺀다.
+ * - 2층 특별실 복도감독(2층과학실A) 칸은 시험이 있는 2층과학실C까지 넓혀 병합한다 (2층음악실A~2층과학실C).
+ * - 감독·글자가 없는 빈 칸은 같은 학년 안에서 이어진 것끼리 병합한다. 과목 줄은 과목 줄끼리,
+ *   정/부 두 줄은 한 번에(위아래까지), 「복도」 줄은 「복도」 줄끼리. 여러 열을 합친 빈 칸은 열 색을 칠하지 않는다.
  */
 
 /** 감독표 만들기 옵션 */
@@ -34,10 +39,25 @@ export type SupervisionSheetOptions = {
   subjectNames?: boolean;
   /** 시험도 감독 칸도 없는 학년의 열을 뺀다 */
   hideEmptyGrades?: boolean;
+  /** 2층 특별실 복도감독 칸을 시험이 있는 2층과학실C까지 넓혀 병합한다 */
+  spanSecondFloorHall?: boolean;
+  /** 빈 칸을 줄별로(과목 줄 / 정·부 두 줄 / 복도 줄) 같은 학년 안에서 병합한다 */
+  mergeEmptyCells?: boolean;
 };
 
-/** 「파일 내보내기 3」 — 교과명을 적고 시험 없는 학년(3학년) 열을 뺀 감독표 */
-export const SUBJECT_SHEET_OPTIONS: SupervisionSheetOptions = { subjectNames: true, hideEmptyGrades: true };
+/** 「파일 내보내기 3」 — 교과명을 적고 시험 없는 학년(3학년) 열을 뺀 감독표 (2층 특별실 복도 넓히기·빈 칸 병합 포함) */
+export const SUBJECT_SHEET_OPTIONS: SupervisionSheetOptions = {
+  subjectNames: true,
+  hideEmptyGrades: true,
+  spanSecondFloorHall: true,
+  mergeEmptyCells: true,
+};
+
+/** 날짜 시트 한 장을 그릴 때 쓰는 옵션 */
+type SheetLayout = { subjectNames: boolean; spanSecondFloorHall: boolean; mergeEmptyCells: boolean };
+
+/** 2층 특별실 복도감독이 서는 곳과, 복도감독 규칙에는 없지만 「파일 내보내기 3」에서 그 칸에 함께 넣는 고사실 */
+const SECOND_FLOOR_HALL = { grade: 2 as Grade, post: "2층과학실A", extra: ["2층과학실C"] };
 
 const FONT = "맑은 고딕";
 const GRADES: Grade[] = [1, 2, 3];
@@ -160,8 +180,13 @@ export function buildSupervisionSheetWorkbook(
     warnings.push("양식에 맞는 고사실(예: 1-1, 2-3, 2-기술실)이 없어 감독표를 만들 수 없습니다.");
     return { workbook: wb, warnings };
   }
+  const layout: SheetLayout = {
+    subjectNames: !!options?.subjectNames,
+    spanSecondFloorHall: !!options?.spanSecondFloorHall,
+    mergeEmptyCells: !!options?.mergeEmptyCells,
+  };
   for (const date of options?.dates ?? examDays(exam)) {
-    buildDateSheet(wb, exam, date, columns, warnings, !!options?.subjectNames);
+    buildDateSheet(wb, exam, date, columns, warnings, layout);
   }
   return { workbook: wb, warnings };
 }
@@ -318,8 +343,9 @@ function buildDateSheet(
   date: string,
   columns: GridColumn[],
   warnings: string[],
-  subjectNames: boolean,
+  layout: SheetLayout,
 ) {
+  const { subjectNames, spanSecondFloorHall, mergeEmptyCells } = layout;
   const [, mm, dd] = date.split("-").map(Number);
   const monthDay = `${mm}.${dd}`;
   const ws = wb.addWorksheet(monthDay);
@@ -336,6 +362,7 @@ function buildDateSheet(
   };
 
   const dutyTypeName = new Map(exam.dutyTypes.map((d) => [d.id, d.name]));
+  const roomNameById = new Map(exam.rooms.map((r) => [r.id, r.name]));
   const slotsToday = exam.dutySlots.filter((s) => s.date === date);
   const examsToday = exam.examSlots.filter((s) => s.date === date);
   const lastPeriod = Math.max(
@@ -349,8 +376,9 @@ function buildDateSheet(
   /**
    * AI감독심화버전: 그 교시에 정·부감독이 있는 고사실마다 복도감독이 서는 교실(post)을 규칙대로 찾고,
    * 그 교실에 복도감독 슬롯이 있으면 한 묶음으로 돌려준다.
+   * 사이트에서 복도감독 위치를 그 복도가 맡는 시험 고사실로 옮겨 둔 슬롯(예: 1-11 대신 1-10)도 같은 묶음에 넣는다.
    * - cols: 같은 학년에서 이 복도감독이 맡는 시험 고사실 열 (이름을 적고 병합할 열)
-   * - refCols: 다른 학년 열 (1-11 복도감독이 함께 맡는 2학년 4층 특별실) — 「1-11」만 적는다
+   * - refCols: 다른 학년 열 (1-11 복도감독이 함께 맡는 2학년 4층 특별실) — 복도감독이 선 교실 이름(「1-11」)만 적는다
    */
   const examHallGroupsAt = (p: number): ExamHallGroup[] => {
     const chiefRoomIds = new Set<string>();
@@ -368,19 +396,37 @@ function buildDateSheet(
       const post = examRoomHallPosts([{ grade: info.grade, classNum: info.classNums[0] }], grade1HasExam)[0];
       if (post) roomsByPost.set(post, [...(roomsByPost.get(post) ?? []), roomId]);
     }
+    const hallSlots = slotsToday.filter((s) => s.period === p && dutyTypeName.get(s.dutyTypeId) === "복도감독");
+    const claimed = new Set<string>();
     const groups: ExamHallGroup[] = [];
     for (const [post, roomIds] of roomsByPost) {
-      const slots = slotsToday.filter(
-        (s) => s.period === p && s.roomId === post && dutyTypeName.get(s.dutyTypeId) === "복도감독",
-      );
+      // 규칙 위치(post)의 복도감독이 먼저, 그다음 맡는 고사실로 옮겨 둔 복도감독
+      const slots = hallSlots
+        .filter((s) => !claimed.has(s.id) && (s.roomId === post || roomIds.includes(s.roomId)))
+        .sort((a, b) => Number(b.roomId === post) - Number(a.roomId === post));
       if (slots.length === 0) continue;
-      const postInfo = classNumbersForRoomId(post);
+      const standInfo = classNumbersForRoomId(slots[0].roomId) ?? classNumbersForRoomId(post);
       const examCols = columns.filter((c) => c.roomId && roomIds.includes(c.roomId));
-      let cols = examCols.filter((c) => c.grade === postInfo?.grade);
-      let refCols = examCols.filter((c) => c.grade !== postInfo?.grade);
+      let cols = examCols.filter((c) => c.grade === standInfo?.grade);
+      let refCols = examCols.filter((c) => c.grade !== standInfo?.grade);
       if (cols.length === 0) [cols, refCols] = [refCols, []]; // 1학년 고사실에 정·부가 없으면 4층 칸에 이름을 적는다
       if (cols.length === 0) continue;
-      const refLabel = postInfo ? `${postInfo.grade}-${postInfo.classNums[0]}` : post;
+      // 「파일 내보내기 3」: 2층 특별실 복도감독 칸을 시험 있는 2층과학실C까지 넓힌다 (사이 2층과학실B도 함께 병합된다)
+      const postCol = columns.find((c) => c.roomId === post);
+      if (spanSecondFloorHall && postCol?.grade === SECOND_FLOOR_HALL.grade && postCol.label === SECOND_FLOOR_HALL.post) {
+        const extra = columns.filter(
+          (c) =>
+            c.grade === SECOND_FLOOR_HALL.grade &&
+            SECOND_FLOOR_HALL.extra.includes(c.label) &&
+            !!c.roomId &&
+            chiefRoomIds.has(c.roomId) &&
+            !cols.includes(c),
+        );
+        cols = [...cols, ...extra].sort((a, b) => a.col - b.col);
+      }
+      slots.forEach((s) => claimed.add(s.id));
+      const refLabel =
+        roomNameById.get(slots[0].roomId) ?? (standInfo ? `${standInfo.grade}-${standInfo.classNums[0]}` : post);
       groups.push({ slots, cols, refCols, refLabel });
     }
     return groups.sort((a, b) => a.cols[0].col - b.cols[0].col);
@@ -566,7 +612,9 @@ function buildDateSheet(
     // 과목 줄: 같은 그룹이 이어지면 학년 안에서 병합 (시험 교과는 글자 없이 병합만, 「파일 내보내기 3」은 교과명을 적는다)
     const contentAt = (c: GridColumn) => content.get(key(p, c));
     const plainGroups = groupLabels(columns, contentAt);
-    const labelGroups = subjectNames ? layoutExamLabels(plainGroups, columns, contentAt) : plainGroups;
+    const namedGroups = subjectNames ? layoutExamLabels(plainGroups, columns, contentAt) : plainGroups;
+    // 「파일 내보내기 3」: 과목 줄의 빈 칸은 과목 줄끼리 병합 (교과명 넓히기가 빈 칸을 먼저 쓴 뒤)
+    const labelGroups = mergeEmptyCells ? joinEmptyLabelGroups(namedGroups, columns) : namedGroups;
 
     // 수업 구간(시험 없는 학년)은 이름 칸을 합친 한 덩어리로 둔다 (통합교육실 칸은 따로)
     const classOff = new Set<number>();
@@ -591,6 +639,22 @@ function buildDateSheet(
       for (let i = g.from; i <= g.to; i++) classOff.add(i);
       ws.mergeCellsWithoutStyle(r2, columns[g.from].col, r3, columns[g.to].col);
       setNameCell(ws, r2, columns[g.from].col, named[0].single);
+    }
+
+    // 「파일 내보내기 3」: 감독이 없는 빈 칸은 정/부 두 줄을 한 번에, 이어진 열끼리 병합 (여러 열이면 열 색 없음)
+    if (mergeEmptyCells) {
+      const empty = columns
+        .map((_, ci) => ci)
+        .filter((ci) => {
+          if (classOff.has(ci)) return false;
+          const x = content.get(key(p, columns[ci]));
+          return !(x?.chief || x?.assist || x?.single);
+        });
+      for (const [from, to] of runsWithinGrade(columns, empty)) {
+        ws.mergeCellsWithoutStyle(r2, columns[from].col, r3, columns[to].col);
+        setNameCell(ws, r2, columns[from].col, undefined, from === to ? columns[from].fill : undefined);
+        for (let i = from; i <= to; i++) classOff.add(i);
+      }
     }
 
     for (const [ci, c] of columns.entries()) {
@@ -626,8 +690,15 @@ function buildDateSheet(
         place(g.cols, g.slots.map(nameOf).join(", "));
         if (g.refCols.length > 0) place(g.refCols, g.refLabel);
       }
-      for (const c of columns) {
-        if (!covered.has(c.col)) setNameCell(ws, r4, c.col, undefined, c.fill);
+      const open = columns.map((_, ci) => ci).filter((ci) => !covered.has(columns[ci].col));
+      if (mergeEmptyCells) {
+        // 「파일 내보내기 3」: 「복도」 줄의 빈 칸은 「복도」 줄끼리 병합 (여러 열이면 열 색 없음)
+        for (const [from, to] of runsWithinGrade(columns, open)) {
+          if (to > from) ws.mergeCellsWithoutStyle(r4, columns[from].col, r4, columns[to].col);
+          setNameCell(ws, r4, columns[from].col, undefined, from === to ? columns[from].fill : undefined);
+        }
+      } else {
+        for (const ci of open) setNameCell(ws, r4, columns[ci].col, undefined, columns[ci].fill);
       }
     }
 
@@ -859,6 +930,32 @@ function layoutExamLabels(
     if (!best || score < best.score) best = { groups: laid, score };
   }
   return best ? best.groups : groups;
+}
+
+/** 열 인덱스 목록(오름차순)을 같은 학년 안에서 이어진 구간 [from, to]로 나눈다 */
+function runsWithinGrade(columns: GridColumn[], indexes: number[]): Array<[number, number]> {
+  const runs: Array<[number, number]> = [];
+  for (const i of indexes) {
+    const last = runs[runs.length - 1];
+    if (last && last[1] === i - 1 && columns[i].grade === columns[last[1]].grade) last[1] = i;
+    else runs.push([i, i]);
+  }
+  return runs;
+}
+
+/** 과목 줄에서 글자·색이 없는 빈 그룹이 이어지면(같은 학년 안) 하나로 합친다 */
+function joinEmptyLabelGroups(groups: LabelGroup[], columns: GridColumn[]): LabelGroup[] {
+  const out: LabelGroup[] = [];
+  for (const g of groups) {
+    const prev = out[out.length - 1];
+    const isEmpty = (x: LabelGroup) => x.key === "" && !x.text;
+    if (prev && isEmpty(prev) && isEmpty(g) && prev.to + 1 === g.from && columns[prev.to].grade === columns[g.from].grade) {
+      prev.to = g.to;
+    } else {
+      out.push({ ...g });
+    }
+  }
+  return out;
 }
 
 /** 같은 학년에서 그룹 값이 같고 비어 있지 않은 이웃 열을 묶는다. */

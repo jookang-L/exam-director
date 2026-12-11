@@ -362,4 +362,114 @@ assert.equal(buildSupervisionSheetWorkbook(createEmptyExam("빈 시험")).workbo
   );
 }
 
+// 10) 옮겨 둔 복도감독 위치 · 「파일 내보내기 3」의 2층 특별실 복도 넓히기와 빈 칸 병합
+{
+  const DAY = "2026-12-15";
+  const ex: Exam = createEmptyExam("복도위치시험");
+  ex.dutyDemandFillMode = "aiAdvanced";
+  ex.gradeSchedule = [
+    { grade: 1, startDate: DAY, endDate: DAY },
+    { grade: 2, startDate: DAY, endDate: DAY },
+    { grade: 3, startDate: "", endDate: "" },
+  ];
+  ex.teachers = ["가", "나", "다", "라", "마", "바", "사", "아", "자", "차", "카", "타", "복1", "복2", "복3"].map(teacher);
+  const exType = (name: string) => ex.dutyTypes.find((d) => d.name === name)!.id;
+  let n = 0;
+  const put = (period: number, roomId: string, duty: string, teacherId: string) => {
+    const id = `w${n++}`;
+    ex.dutySlots.push({ id, date: DAY, period, roomId, dutyTypeId: exType(duty) });
+    ex.assignments.push({ id: `a${id}`, teacherId, dutySlotId: id, fixed: false });
+  };
+  // 2교시: 1학년 1-10 + 2학년 2층음악실A·과학실A·과학실C·4층정보실. 1-11 복도감독을 사이트에서 1-10으로 옮겨 둔 경우
+  put(2, "r1-10", "정감독", "가");
+  put(2, "r1-10", "부감독", "나");
+  put(2, "r2-2층음악실A", "정감독", "다");
+  put(2, "r2-2층음악실A", "부감독", "라");
+  put(2, "r2-2층과학실A", "정감독", "마");
+  put(2, "r2-2층과학실A", "부감독", "바");
+  put(2, "r2-2층과학실C", "정감독", "사");
+  put(2, "r2-2층과학실C", "부감독", "아");
+  put(2, "r2-4층정보실", "정감독", "자");
+  put(2, "r2-4층정보실", "부감독", "차");
+  put(2, "r1-10", "복도감독", "복1"); // 규칙 위치는 1-11
+  put(2, "r2-2층과학실A", "복도감독", "복2");
+  // 3교시: 2학년 4층음악실B만 시험 (1학년 시험 없음 → 규칙 위치 4층정보실), 복도감독을 4층음악실B로 옮겨 둔 경우
+  put(3, "r2-4층음악실B", "정감독", "카");
+  put(3, "r2-4층음악실B", "부감독", "타");
+  put(3, "r2-4층음악실B", "복도감독", "복3");
+  ex.examSlots = [
+    { id: "y1", date: DAY, period: 2, grade: 1, subject: "수학", classes: [10] },
+    { id: "y2", date: DAY, period: 2, grade: 2, subject: "화학", classes: [16, 17, 18] },
+    { id: "y3", date: DAY, period: 2, grade: 2, subject: "정보", classes: [20] },
+    { id: "y4", date: DAY, period: 3, grade: 2, subject: "음악", classes: [19] },
+  ];
+
+  const base = buildSupervisionSheetWorkbook(ex);
+  const sub = buildSupervisionSheetWorkbook(ex, SUBJECT_SHEET_OPTIONS);
+  assert.deepEqual(base.warnings, [], "옮겨 둔 복도감독도 정/부와 겹친다는 경고 없이 「복도」 줄에 적는다");
+  assert.deepEqual(sub.warnings, []);
+  const bs = base.workbook.worksheets[0];
+  const ss = sub.workbook.worksheets[0];
+  const colAt = (s: typeof bs, g: number, label: string | number) => {
+    let start = 0;
+    for (let c = 3; c <= s.columnCount && !start; c++) if (s.getCell(2, c).value === `${g}학년`) start = c;
+    for (let c = start; c <= s.columnCount; c++) if (String(s.getCell(3, c).value) === String(label)) return c;
+    throw new Error(`${g}학년 ${label} 열 없음`);
+  };
+  const mergeAtIn = (s: typeof bs, r: number, c: number) =>
+    (s.model as unknown as { merges: string[] }).merges.find((m) => m.startsWith(`${s.getCell(r, c).address}:`));
+  const spanIn = (s: typeof bs, r1: number, c1: number, r2: number, c2: number) =>
+    `${s.getCell(r1, c1).address}:${s.getCell(r2, c2).address}`;
+  // 1교시는 비어 있어 3줄(4~6행), 2교시 7~10행(복도 줄 10), 3교시 11~14행(복도 줄 14)
+  const [L2, N2a, N2b, H2, H3] = [7, 8, 9, 10, 14];
+  for (const s of [bs, ss]) {
+    assert.equal(s.getCell(H2, 2).value, "복도");
+    assert.equal(s.getCell(H2, colAt(s, 1, 10)).value, "복1", "1-10으로 옮긴 복도감독도 1-10 칸에 적는다");
+    assert.equal(s.getCell(H2, colAt(s, 2, "4층정보실")).value, "1-10", "4층 칸에는 실제로 선 교실 「1-10」");
+    assert.equal(s.getCell(H3, 2).value, "복도", "4층만 시험인 교시도 「복도」 줄을 둔다");
+    assert.equal(s.getCell(H3, colAt(s, 2, "4층음악실B")).value, "복3", "4층음악실B로 옮긴 복도감독");
+  }
+
+  // 2층 특별실 복도감독: 기존은 규칙대로 2층음악실A~과학실A, 「파일 내보내기 3」은 시험 있는 과학실C까지
+  const bMusic = colAt(bs, 2, "2층음악실A");
+  assert.equal(bs.getCell(H2, bMusic).value, "복2");
+  assert.equal(mergeAtIn(bs, H2, bMusic), spanIn(bs, H2, bMusic, H2, colAt(bs, 2, "2층과학실A")));
+  const sMusic = colAt(ss, 2, "2층음악실A");
+  assert.equal(ss.getCell(H2, sMusic).value, "복2");
+  assert.equal(mergeAtIn(ss, H2, sMusic), spanIn(ss, H2, sMusic, H2, colAt(ss, 2, "2층과학실C")), "2층음악실A~과학실C 한 칸");
+  const names: string[] = [];
+  ss.eachRow((row) =>
+    row.eachCell((cell) => {
+      // 병합 칸은 모든 칸이 첫 칸 값을 돌려주므로 첫 칸만 센다
+      if (cell.master.address === cell.address && typeof cell.value === "string") names.push(cell.value);
+    }),
+  );
+  assert.equal(names.filter((x) => x === "복2").length, 1, "복도감독 이름은 한 번만");
+
+  // 빈 칸 병합 (「파일 내보내기 3」만): 정/부 두 줄을 한 번에, 이어진 빈 열끼리
+  const s2 = (label: string | number) => colAt(ss, 2, label);
+  assert.equal(mergeAtIn(ss, N2a, s2(1)), spanIn(ss, N2a, s2(1), N2b, s2(15)), "2학년 1~15반 빈 칸은 정/부 두 줄째 한 칸");
+  assert.equal(mergeAtIn(ss, N2a, s2("2층과학실B")), spanIn(ss, N2a, s2("2층과학실B"), N2b, s2("2층과학실B")), "빈 칸 하나도 정/부를 합친다");
+  assert.equal(mergeAtIn(ss, N2a, s2("기술실")), spanIn(ss, N2a, s2("기술실"), N2b, s2("2층통합교육실")));
+  assert.equal(ss.getCell(N2a, s2("2층과학실A")).value, "마", "감독이 있는 칸은 그대로");
+  assert.equal(ss.getCell(N2b, s2("2층과학실A")).value, "바");
+  assert.equal(mergeAtIn(bs, N2a, colAt(bs, 2, 1)), undefined, "기존 감독표는 빈 칸을 병합하지 않는다");
+  // 복도 줄은 복도 줄끼리
+  const s1 = (label: string | number) => colAt(ss, 1, label);
+  assert.equal(mergeAtIn(ss, H2, s1(1)), spanIn(ss, H2, s1(1), H2, s1(9)), "1학년 1~9반 빈 복도 칸");
+  assert.equal(mergeAtIn(ss, H2, s1(11)), spanIn(ss, H2, s1(11), H2, s1("1층통합교육실")));
+  assert.equal(mergeAtIn(ss, H2, s2(1)), spanIn(ss, H2, s2(1), H2, s2(15)));
+  assert.equal(mergeAtIn(ss, H2, s1("1층통합교육실")), undefined, "학년 경계는 넘지 않는다");
+  // 과목 줄은 과목 줄끼리 (교과명 넓히기가 먼저: 「수학」은 1-10~1-11)
+  assert.equal(ss.getCell(L2, s1(10)).value, "수학");
+  assert.equal(mergeAtIn(ss, L2, s1(10)), spanIn(ss, L2, s1(10), L2, s1(11)));
+  assert.equal(mergeAtIn(ss, L2, s1(1)), spanIn(ss, L2, s1(1), L2, s1(9)), "1학년 1~9반 빈 과목 칸");
+  assert.equal(mergeAtIn(ss, L2, s2(1)), spanIn(ss, L2, s2(1), L2, s2(15)));
+  assert.equal(mergeAtIn(bs, L2, colAt(bs, 1, 1)), undefined, "기존 감독표 과목 줄은 그대로");
+  // 여러 열을 합친 빈 칸은 열 색 없음, 한 열짜리는 열 색 유지
+  const fillAt = (r: number, c: number) => (ss.getCell(r, c).fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb;
+  assert.equal(fillAt(N2a, s2(1)), undefined);
+  assert.equal(fillAt(N2a, s2("2층과학실B")), (ss.getCell(3, s2("2층과학실B")).fill as { fgColor?: { argb?: string } }).fgColor?.argb);
+}
+
 console.log("supervision-sheet regression: ok");

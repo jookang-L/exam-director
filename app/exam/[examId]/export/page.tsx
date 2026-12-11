@@ -218,6 +218,8 @@ export default function ExportPage() {
                 날짜별 시트 · 시험 교과명을 흰색 굵은 글씨로 표시
                 <br />
                 시험·감독이 없는 학년(3학년) 열은 빼고 출력
+                <br />
+                감독이 없는 빈 칸은 줄별로 병합
               </>
             }
             label="감독시간표(교과목명) 내보내기"
@@ -227,6 +229,8 @@ export default function ExportPage() {
         </div>
         <p className="text-xs text-muted-foreground">
           교과명이 칸보다 길면 같은 학년의 옆 빈 칸까지 병합해 적습니다 (다른 시험·자습·복도 칸은 넘지 않음).
+          2층 특별실 복도감독은 2층음악실A부터 시험 있는 2층과학실C까지 한 칸으로 적습니다. 빈 칸은 과목 줄·정/부
+          줄(위아래 함께)·복도 줄을 각각 따로 병합합니다.
         </p>
       </section>
 
