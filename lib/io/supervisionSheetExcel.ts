@@ -20,7 +20,24 @@ import { downloadBlob, weekdayKo } from "@/lib/utils";
  * - AI감독심화버전: 정·부감독이 있는 고사실의 복도감독은 그 교시 블록 아래에 「복도」 줄을 한 줄 더 두고,
  *   복도감독이 맡는 시험 고사실 열을 병합해 이름을 적는다 (hallDutyPosts.ts 규칙).
  *   1학년 시험이 같은 교시에 있어 1-11 복도감독이 맡는 4층 특별실 열에는 「1-11」만 적는다.
+ *
+ * 「파일 내보내기 3」(SUBJECT_SHEET_OPTIONS)은 같은 양식에 두 가지만 다르다.
+ * - 과목 줄 남색 칸에 시험 교과명을 흰색 굵은 글씨로 적는다. 칸이 좁으면 양옆의 빈 칸을 붙여 병합한다 (layoutExamLabels).
+ * - 시험도 감독 칸도 없는 학년(예: 3학년)은 열을 통째로 뺀다.
  */
+
+/** 감독표 만들기 옵션 */
+export type SupervisionSheetOptions = {
+  /** 이 날짜 시트만 만든다 (일별 내보내기). 없으면 모든 시험일. */
+  dates?: string[];
+  /** 과목 줄에 시험 교과명을 적는다 (없으면 비워 두어 직접 입력) */
+  subjectNames?: boolean;
+  /** 시험도 감독 칸도 없는 학년의 열을 뺀다 */
+  hideEmptyGrades?: boolean;
+};
+
+/** 「파일 내보내기 3」 — 교과명을 적고 시험 없는 학년(3학년) 열을 뺀 감독표 */
+export const SUBJECT_SHEET_OPTIONS: SupervisionSheetOptions = { subjectNames: true, hideEmptyGrades: true };
 
 const FONT = "맑은 고딕";
 const GRADES: Grade[] = [1, 2, 3];
@@ -113,7 +130,7 @@ type GridColumn = {
 type Role = "chief" | "assist" | "study" | "hall";
 
 type CellContent = {
-  /** 과목 줄에 적는 글자 (수업·자습·복도). 시험 교과는 비운다. */
+  /** 과목 줄에 적는 글자 (수업·자습·복도). 시험 교과는 비운다 (교과명은 layoutExamLabels가 그룹 단위로 적는다). */
   label: string;
   /** 같은 값이 이어지면 과목 줄을 병합한다. 시험 교과는 `exam:교과명`. */
   group: string;
@@ -131,20 +148,20 @@ export type SupervisionSheetResult = {
 /** `options.dates`를 주면 그 날짜 시트만 만든다 (일별 내보내기). 없으면 모든 시험일. */
 export function buildSupervisionSheetWorkbook(
   exam: Exam,
-  options?: { dates?: string[] },
+  options?: SupervisionSheetOptions,
 ): SupervisionSheetResult {
   const wb = new ExcelJS.Workbook();
   wb.creator = "설화고 시험감독표";
   wb.created = new Date();
   const warnings: string[] = [];
 
-  const columns = buildColumns(exam, warnings);
+  const columns = buildColumns(exam, warnings, !!options?.hideEmptyGrades);
   if (columns.length === 0) {
     warnings.push("양식에 맞는 고사실(예: 1-1, 2-3, 2-기술실)이 없어 감독표를 만들 수 없습니다.");
     return { workbook: wb, warnings };
   }
   for (const date of options?.dates ?? examDays(exam)) {
-    buildDateSheet(wb, exam, date, columns, warnings);
+    buildDateSheet(wb, exam, date, columns, warnings, !!options?.subjectNames);
   }
   return { workbook: wb, warnings };
 }
@@ -159,6 +176,20 @@ export async function exportSupervisionSheetWorkbook(exam: Exam): Promise<{ warn
   downloadBlob(
     new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
     `${exam.name || "exam"}_감독시간표.xlsx`,
+  );
+  return { warnings };
+}
+
+/** STEP 15 「파일 내보내기 3」 — 교과명을 적고 시험 없는 학년 열을 뺀 감독시간표(날짜별 시트)를 내려받는다. */
+export async function exportSubjectSupervisionSheetWorkbook(exam: Exam): Promise<{ warnings: string[] }> {
+  const { workbook, warnings } = buildSupervisionSheetWorkbook(exam, SUBJECT_SHEET_OPTIONS);
+  if (workbook.worksheets.length === 0) {
+    throw new Error(warnings[0] ?? "내보낼 시험 날짜가 없습니다. STEP 2 시험표와 STEP 8 감독 슬롯을 먼저 만들어 주세요.");
+  }
+  const buf = await workbook.xlsx.writeBuffer();
+  downloadBlob(
+    new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
+    `${exam.name || "exam"}_감독시간표(교과목명).xlsx`,
   );
   return { warnings };
 }
@@ -198,12 +229,17 @@ export async function exportSupervisionSheetWorkbooksByDay(
   return { count: files.length, warnings: [...warnings] };
 }
 
-function buildColumns(exam: Exam, warnings: string[]): GridColumn[] {
+function buildColumns(exam: Exam, warnings: string[], hideEmptyGrades: boolean): GridColumn[] {
   const cols: GridColumn[] = [];
   let next = FIRST_GRID_COL;
+  const hiddenGrades = new Set<Grade>();
 
   for (const grade of GRADES) {
     const prefix = `${grade}-`;
+    if (hideEmptyGrades && !gradeHasContent(exam, grade)) {
+      hiddenGrades.add(grade);
+      continue;
+    }
     const rooms = exam.rooms.filter((r) => r.name.startsWith(prefix));
     const classRooms = rooms
       .filter((r) => /^\d+$/.test(r.name.slice(prefix.length)))
@@ -229,9 +265,28 @@ function buildColumns(exam: Exam, warnings: string[]): GridColumn[] {
   }
 
   const known = new Set(cols.map((c) => c.roomId).filter(Boolean));
-  const skipped = exam.rooms.filter((r) => !known.has(r.id)).map((r) => r.name);
+  const skipped = exam.rooms
+    .filter((r) => !known.has(r.id))
+    .filter((r) => {
+      const grade = roomNameGrade(r.name);
+      return !(grade && hiddenGrades.has(grade));
+    })
+    .map((r) => r.name);
   if (skipped.length) warnings.push(`양식에 열이 없는 고사실 ${skipped.length}곳: ${skipped.join(", ")}`);
   return cols;
+}
+
+/** 고사실 이름 앞의 「학년-」 (buildColumns가 학년 열을 나누는 기준과 같다) */
+function roomNameGrade(name: string): Grade | undefined {
+  const m = name.match(/^([123])-/);
+  return m ? (Number(m[1]) as Grade) : undefined;
+}
+
+/** 그 학년에 시험이나 감독 칸이 하나라도 있는지 — 없으면 「파일 내보내기 3」에서 학년 열을 통째로 뺀다 */
+function gradeHasContent(exam: Exam, grade: Grade): boolean {
+  if (exam.examSlots.some((s) => s.grade === grade && s.classes.length > 0)) return true;
+  const roomGrade = new Map(exam.rooms.map((r) => [r.id, roomNameGrade(r.name)]));
+  return exam.dutySlots.some((s) => roomGrade.get(s.roomId) === grade);
 }
 
 function specialRank(name: string): number {
@@ -263,6 +318,7 @@ function buildDateSheet(
   date: string,
   columns: GridColumn[],
   warnings: string[],
+  subjectNames: boolean,
 ) {
   const [, mm, dd] = date.split("-").map(Number);
   const monthDay = `${mm}.${dd}`;
@@ -507,8 +563,10 @@ function buildDateSheet(
       c.alignment = { horizontal: "center", vertical: "middle" };
     }
 
-    // 과목 줄: 같은 그룹이 이어지면 학년 안에서 병합 (시험 교과는 글자 없이 병합만)
-    const labelGroups = groupLabels(columns, (c) => content.get(key(p, c)));
+    // 과목 줄: 같은 그룹이 이어지면 학년 안에서 병합 (시험 교과는 글자 없이 병합만, 「파일 내보내기 3」은 교과명을 적는다)
+    const contentAt = (c: GridColumn) => content.get(key(p, c));
+    const plainGroups = groupLabels(columns, contentAt);
+    const labelGroups = subjectNames ? layoutExamLabels(plainGroups, columns, contentAt) : plainGroups;
 
     // 수업 구간(시험 없는 학년)은 이름 칸을 합친 한 덩어리로 둔다 (통합교육실 칸은 따로)
     const classOff = new Set<number>();
@@ -677,6 +735,131 @@ function buildDateSheet(
 }
 
 type LabelGroup = { from: number; to: number; key: string; text: string };
+
+/** 과목 줄 한 칸(열 너비 3.25 ≈ 23px)의 폭과 글자 양옆 여백 */
+const LABEL_COL_PX = 23;
+const LABEL_PAD_PX = 6;
+
+/** 맑은 고딕 12pt 굵게 기준 대략적인 글자 폭(px) — 한글 등 16, 영문·숫자 9, 공백·문장부호 5 */
+function labelTextPx(text: string): number {
+  let w = 0;
+  for (const ch of text) {
+    if (/\s/.test(ch)) w += 5;
+    else if (/[0-9A-Za-z]/.test(ch)) w += 9;
+    else if (/[\x21-\x7e·]/.test(ch)) w += 5;
+    else w += 16;
+  }
+  return w;
+}
+
+function labelColsNeeded(text: string): number {
+  return Math.ceil((labelTextPx(text) + LABEL_PAD_PX) / LABEL_COL_PX);
+}
+
+/** 빈 칸 사이에 두고 떨어진 같은 교과 쌍을 합칠지 모두 따져 볼 최대 쌍 수 (2^6 = 64가지) */
+const MAX_JOIN_PAIRS = 6;
+
+/**
+ * 「파일 내보내기 3」 과목 줄 — 시험 칸에 교과명을 적는다 (흰색 굵은 글씨, 같은 교과의 이웃 고사실은 이미 병합되어 있다).
+ * - 교과명이 칸보다 길면 같은 학년 안에서 양옆의 빈 칸(시험·감독·글자가 없는 반·특별실 열)을
+ *   오른쪽·왼쪽 번갈아 하나씩 붙여 병합한다. 다른 시험 칸, 자습·복도·수업 칸, 통합교육실 열은 붙이지 않는다.
+ *   그래도 좁으면 글자가 칸에 맞춰 줄어든다 (shrinkToFit).
+ * - 같은 교과가 빈 칸을 사이에 두고 나뉘어 있으면(예: 2층음악실A · 4층음악실B·4층정보실) 사이 빈 칸까지
+ *   하나로 합치는 경우와 따로 두는 경우를 모두 따져, 교과명이 칸에 다 들어가고 → 시험 없는 칸을 덜 칠하고
+ *   → 교과명을 덜 반복하는 쪽을 고른다.
+ * - 통합교육실 열만으로 된 칸은 같은 학년 시험을 따라 색만 칠한 칸이라 교과명을 적지 않는다.
+ */
+function layoutExamLabels(
+  groups: LabelGroup[],
+  columns: GridColumn[],
+  contentOf: (c: GridColumn) => CellContent | undefined,
+): LabelGroup[] {
+  const isEmptyCol = (i: number, grade: Grade): boolean => {
+    const c = columns[i];
+    if (!c || c.grade !== grade || c.kind === "integrated") return false;
+    const x = contentOf(c);
+    return !x || (!x.group && !x.label && !x.chief && !x.assist && !x.single);
+  };
+  const isLabelGroup = (g: LabelGroup) =>
+    g.key.startsWith("exam:") && !columns.slice(g.from, g.to + 1).every((c) => c.kind === "integrated");
+  const isEmptyGroup = (g: LabelGroup | undefined, grade: Grade): g is LabelGroup =>
+    !!g && g.key === "" && g.from === g.to && isEmptyCol(g.from, grade);
+
+  // 같은 교과인데 빈 칸만 사이에 두고 떨어진 두 칸
+  const pairs: Array<[number, number]> = [];
+  groups.forEach((g, i) => {
+    if (!isLabelGroup(g)) return;
+    const grade = columns[g.from].grade;
+    let j = i + 1;
+    while (isEmptyGroup(groups[j], grade)) j++;
+    const h = groups[j];
+    if (j > i + 1 && h && h.key === g.key && isLabelGroup(h) && columns[h.from].grade === grade) pairs.push([i, j]);
+  });
+
+  const widen = (input: LabelGroup[]): LabelGroup[] => {
+    const out = input.map((g) => ({ ...g }));
+    for (let gi = 0; gi < out.length; gi++) {
+      const g = out[gi];
+      if (!isLabelGroup(g)) continue;
+      g.text = g.key.slice("exam:".length).split(",").join(", ");
+      const grade = columns[g.from].grade;
+      const need = labelColsNeeded(g.text);
+      let rightFirst = true;
+      while (g.to - g.from + 1 < need) {
+        const takeRight = () => {
+          if (!isEmptyGroup(out[gi + 1], grade)) return false;
+          g.to = out[gi + 1].to;
+          out.splice(gi + 1, 1);
+          return true;
+        };
+        const takeLeft = () => {
+          if (!isEmptyGroup(out[gi - 1], grade)) return false;
+          g.from = out[gi - 1].from;
+          out.splice(gi - 1, 1);
+          gi -= 1;
+          return true;
+        };
+        const took = rightFirst ? takeRight() || takeLeft() : takeLeft() || takeRight();
+        if (!took) break;
+        rightFirst = !rightFirst;
+      }
+    }
+    return out;
+  };
+
+  const usable = pairs.slice(0, MAX_JOIN_PAIRS);
+  let best: { groups: LabelGroup[]; score: number } | null = null;
+  for (let mask = 0; mask < 1 << usable.length; mask++) {
+    const joinTo = new Map<number, number>();
+    usable.forEach(([i, j], k) => {
+      if (mask & (1 << k)) joinTo.set(i, j);
+    });
+    const merged: LabelGroup[] = [];
+    for (let i = 0; i < groups.length; i++) {
+      const g = { ...groups[i] };
+      let k = i;
+      while (joinTo.has(k)) {
+        k = joinTo.get(k)!;
+        g.to = groups[k].to;
+      }
+      merged.push(g);
+      i = k;
+    }
+    const laid = widen(merged);
+    // 점수: 칸에 다 안 들어가는 교과명(1000) > 시험 없는데 칠해지는 칸(10) > 교과명 개수(1)
+    let score = 0;
+    for (const g of laid) {
+      if (!isLabelGroup(g)) continue;
+      if (g.to - g.from + 1 < labelColsNeeded(g.text)) score += 1000;
+      for (let c = g.from; c <= g.to; c++) {
+        if (!(contentOf(columns[c])?.group ?? "").startsWith("exam:")) score += 10;
+      }
+      score += 1;
+    }
+    if (!best || score < best.score) best = { groups: laid, score };
+  }
+  return best ? best.groups : groups;
+}
 
 /** 같은 학년에서 그룹 값이 같고 비어 있지 않은 이웃 열을 묶는다. */
 function groupLabels(

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createEmptyExam, type Exam } from "../lib/types";
-import { buildSupervisionSheetWorkbook } from "../lib/io/supervisionSheetExcel";
+import { buildSupervisionSheetWorkbook, SUBJECT_SHEET_OPTIONS } from "../lib/io/supervisionSheetExcel";
 
 // 작은 가상 시험으로 「감독표 양식」 엑셀의 서식 규칙을 확인한다.
 const DATE = "2026-10-12"; // 월요일
@@ -261,6 +261,105 @@ assert.equal(buildSupervisionSheetWorkbook(createEmptyExam("빈 시험")).workbo
   const plain = buildSupervisionSheetWorkbook({ ...adv, dutyDemandFillMode: "withHall" });
   assert.ok(plain.warnings.some((w) => w.includes("겹쳐")));
   assert.notEqual(plain.workbook.worksheets[0].getCell(10, 2).value, "복도");
+}
+
+// 9) 파일 내보내기 3 — 과목 줄에 교과명(흰색 굵게), 좁으면 옆 빈 칸까지 병합, 시험 없는 학년 열은 뺀다
+{
+  const DAY = "2026-12-16";
+  const sub: Exam = createEmptyExam("교과명시험");
+  sub.gradeSchedule = [
+    { grade: 1, startDate: DAY, endDate: DAY },
+    { grade: 2, startDate: DAY, endDate: DAY },
+    { grade: 3, startDate: "", endDate: "" },
+  ];
+  const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  sub.examSlots = [
+    // 2교시: 화학은 2층음악실A·과학실A·과학실C (사이에 빈 과학실B), 물질과 에너지는 4층음악실B·4층정보실
+    { id: "t1", date: DAY, period: 2, grade: 2, subject: "화학", classes: [16, 17, 18] },
+    { id: "t2", date: DAY, period: 2, grade: 2, subject: "물질과 에너지", classes: [19, 20] },
+    // 3교시: 같은 교과가 2층음악실A 와 4층음악실B·4층정보실로 나뉨
+    { id: "t3", date: DAY, period: 3, grade: 2, subject: "현대사회와 윤리", classes: [16, 19, 20] },
+    // 4교시: 학년 전체 시험
+    { id: "t4", date: DAY, period: 4, grade: 2, subject: "독서와 작문", classes: range(1, 15) },
+    { id: "t5", date: DAY, period: 4, grade: 1, subject: "공통영어2", classes: range(1, 13) },
+  ];
+
+  const labeled = buildSupervisionSheetWorkbook(sub, SUBJECT_SHEET_OPTIONS);
+  const plain = buildSupervisionSheetWorkbook(sub);
+  const ls = labeled.workbook.worksheets[0];
+  const ps = plain.workbook.worksheets[0];
+  const headers = (s: typeof ls) => {
+    const out: string[] = [];
+    for (let c = 3; c <= s.columnCount; c++) {
+      const cell = s.getCell(2, c);
+      if (cell.master.address === cell.address && typeof cell.value === "string") out.push(cell.value);
+    }
+    return out;
+  };
+  assert.deepEqual(headers(ls), ["1학년", "2학년"], "시험·감독이 없는 3학년 열은 뺀다");
+  assert.deepEqual(headers(ps), ["1학년", "2학년", "3학년"], "기존 감독표는 3학년 열을 그대로 둔다");
+  assert.ok(!labeled.warnings.some((w) => w.includes("열이 없는 고사실")), "뺀 학년의 고사실은 경고하지 않는다");
+  // 시험은 없어도 감독 칸이 있으면 그 학년은 남긴다 (특별실 번호표에 없는 방이라도 이름 「3-」으로 학년을 안다)
+  {
+    const withRoom: Exam = {
+      ...sub,
+      rooms: [...sub.rooms, { id: "r3-어학실", name: "3-어학실" }],
+      teachers: [teacher("어")],
+      dutySlots: [{ id: "q1", date: DAY, period: 2, roomId: "r3-어학실", dutyTypeId: sub.dutyTypes.find((d) => d.name === "정감독")!.id }],
+      assignments: [{ id: "aq1", teacherId: "어", dutySlotId: "q1", fixed: false }],
+    };
+    const kept = buildSupervisionSheetWorkbook(withRoom, SUBJECT_SHEET_OPTIONS).workbook.worksheets[0];
+    assert.deepEqual(headers(kept), ["1학년", "2학년", "3학년"], "3학년 방에 감독 칸이 있으면 3학년 열을 남긴다");
+  }
+
+  const colIn = (s: typeof ls, g: number, label: string | number) => {
+    let start = 0;
+    for (let c = 3; c <= s.columnCount && !start; c++) if (s.getCell(2, c).value === `${g}학년`) start = c;
+    for (let c = start; c <= s.columnCount; c++) if (String(s.getCell(3, c).value) === String(label)) return c;
+    throw new Error(`${g}학년 ${label} 열 없음`);
+  };
+  const c2 = (label: string | number) => colIn(ls, 2, label);
+  const mergeIn = (r: number, c: number) => {
+    const merges = (ls.model as unknown as { merges: string[] }).merges;
+    return merges.find((m) => m.startsWith(`${ls.getCell(r, c).address}:`));
+  };
+  const span = (r: number, from: number, to: number) => `${ls.getCell(r, from).address}:${ls.getCell(r, to).address}`;
+  const P2 = 7; // 2교시 과목 줄 (교시마다 3줄)
+  const P3 = 10;
+  const P4 = 13;
+
+  // 글자: 흰색 굵게, 남색 칸
+  const music = c2("2층음악실A");
+  assert.equal(ls.getCell(P2, music).value, "화학");
+  assert.equal(ls.getCell(P2, music).font?.bold, true);
+  assert.equal((ls.getCell(P2, music).font?.color as { argb?: string } | undefined)?.argb, "FFFFFFFF");
+  assert.equal(
+    (ls.getCell(P2, music).fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb,
+    "FF1F3864",
+  );
+  assert.equal(ps.getCell(P2, colIn(ps, 2, "2층음악실A")).value, null, "기존 감독표는 교과명을 비워 둔다");
+
+  // 2교시: 화학은 빈 과학실B를 사이에 두고 한 칸으로 합친다 (교과명 한 번)
+  assert.equal(mergeIn(P2, music), span(P2, music, c2("2층과학실C")));
+  // 물질과 에너지는 왼쪽(화학 시험)으로 못 가고 오른쪽 빈 기술실까지만 (통합교육실은 붙이지 않는다)
+  assert.equal(ls.getCell(P2, c2("4층음악실B")).value, "물질과 에너지");
+  assert.equal(mergeIn(P2, c2("4층음악실B")), span(P2, c2("4층음악실B"), c2("기술실")));
+
+  // 3교시: 같은 교과가 나뉘어 있으면 사이 빈 칸까지 합쳐 교과명을 한 번 적는다
+  assert.equal(ls.getCell(P3, music).value, "현대사회와 윤리");
+  assert.equal(mergeIn(P3, music), span(P3, music, c2("4층정보실")));
+  assert.equal(mergeIn(P3, c2(15)), undefined, "반 칸은 건드리지 않는다");
+
+  // 4교시: 학년 전체 시험 — 1학년은 통합교육실까지 한 칸, 2학년 통합교육실(색만)에는 교과명을 적지 않는다
+  assert.equal(ls.getCell(P4, colIn(ls, 1, 1)).value, "공통영어2");
+  assert.equal(ls.getCell(P4, c2(1)).value, "독서와 작문");
+  assert.equal(mergeIn(P4, c2(1)), span(P4, c2(1), c2(15)));
+  assert.equal(ls.getCell(P4, c2("2층통합교육실")).value, null);
+  assert.equal(
+    (ls.getCell(P4, c2("2층통합교육실")).fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb,
+    "FF1F3864",
+    "통합교육실은 색은 그대로",
+  );
 }
 
 console.log("supervision-sheet regression: ok");

@@ -8,6 +8,7 @@ import { StepNavButtons } from "@/components/wizard/WizardFrame";
 import { FileSpreadsheet, FileJson } from "lucide-react";
 import { exportTeacherGridWorkbook, exportTeacherGridWorkbooksByDay } from "@/lib/io/teacherGridExcel";
 import {
+  exportSubjectSupervisionSheetWorkbook,
   exportSupervisionSheetWorkbook,
   exportSupervisionSheetWorkbooksByDay,
 } from "@/lib/io/supervisionSheetExcel";
@@ -89,6 +90,19 @@ export default function ExportPage() {
     toast({ title: "JSON 파일을 저장했습니다.", variant: "success" });
   };
 
+  const exportSubjectSheet = async () => {
+    try {
+      const { warnings } = await exportSubjectSupervisionSheetWorkbook(exam);
+      toast({
+        title: "감독시간표(교과목명) 엑셀을 다운로드했습니다.",
+        description: warningText(warnings),
+        variant: "success",
+      });
+    } catch (err) {
+      failToast("감독시간표(교과목명) 내보내기 실패", err);
+    }
+  };
+
   const exportSheetByDay = async () => {
     setBusy(true);
     try {
@@ -122,7 +136,7 @@ export default function ExportPage() {
       <header>
         <h1 className="text-2xl font-bold">STEP 15 — 출력</h1>
         <p className="text-sm text-muted-foreground">
-          학교 양식 감독표 엑셀, 감독누계 엑셀(전체·일별), JSON으로 결과를 내보낼 수 있습니다.
+          학교 양식 감독표 엑셀(전체·일별·교과목명), 감독누계 엑셀(전체·일별), JSON으로 결과를 내보낼 수 있습니다.
         </p>
       </header>
 
@@ -191,6 +205,28 @@ export default function ExportPage() {
         </div>
         <p className="text-xs text-muted-foreground">
           일별 내보내기는 시험일 수만큼 파일이 차례로 내려받아집니다. 브라우저가 「여러 파일 다운로드」 허용을 물으면 허용해 주세요.
+        </p>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold">파일 내보내기 3 · 3학년 시험X</h2>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <ExportCard
+            title="감독시간표(교과목명)"
+            description={
+              <>
+                날짜별 시트 · 시험 교과명을 흰색 굵은 글씨로 표시
+                <br />
+                시험·감독이 없는 학년(3학년) 열은 빼고 출력
+              </>
+            }
+            label="감독시간표(교과목명) 내보내기"
+            icon={sheetIcon}
+            onClick={exportSubjectSheet}
+          />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          교과명이 칸보다 길면 같은 학년의 옆 빈 칸까지 병합해 적습니다 (다른 시험·자습·복도 칸은 넘지 않음).
         </p>
       </section>
 
