@@ -9,8 +9,8 @@ import type { DutySlot, Teacher } from "@/lib/types";
 export const C4_CONSTRAINT_CODE = "C4";
 export const C7B_CONSTRAINT_CODE = "C7b";
 export const C8_CONSTRAINT_CODE = "C8";
-/** 정·부감독 배치 규칙: C11 연속 정·부 금지, C12 남녀 혼성. 수동 수정에서는 확인 후 예외로 허용한다. */
-export const CHIEF_ASSISTANT_CONSTRAINT_CODES: readonly string[] = ["C11", "C12"];
+/** 정·부감독 배치 규칙: C11 연속 정·부 금지. 수동 수정에서는 확인 후 예외로 허용한다. */
+export const CHIEF_ASSISTANT_CONSTRAINT_CODES: readonly string[] = ["C11"];
 
 export const MANUAL_C8_OVERRIDE_REASON = "manual-C8-override";
 export { MANUAL_C4_OVERRIDE_REASON };
@@ -62,7 +62,7 @@ export type ManualAssignEvaluation = {
   needsC4Confirm: boolean;
   needsC7bConfirm: boolean;
   needsC8Confirm: boolean;
-  /** C11·C12 — 정·부감독 연속 배정 또는 같은 성별 짝 */
+  /** C11 — 정·부감독 연속 배정 */
   needsChiefAssistantConfirm: boolean;
   blocking: ConstraintReason[];
   c4: ConstraintReason[];
@@ -210,7 +210,7 @@ export function confirmManualC8Override(c8: readonly ConstraintReason[]): boolea
 export function chiefAssistantConfirmMessage(reasons: readonly ConstraintReason[]): string {
   const lines = reasons.map((reason) => `· [${reason.code}] ${reason.message}`);
   return [
-    "정·부감독 배치 경고: 정·부감독은 이어지는 교시에 연속으로 맡지 않고(C11), 같은 고사실 정·부는 남녀 혼성으로 짝짓는 것이 원칙입니다(C12).",
+    "정·부감독 배치 경고: 정·부감독은 이어지는 교시에 연속으로 맡지 않는 것이 원칙입니다(C11).",
     ...lines,
     "",
     "자동 배정에서는 금지되지만, 수동 수정에서 의도적으로 예외 배정으로 반영합니다.",

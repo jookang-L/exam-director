@@ -18,7 +18,7 @@ import {
 import { classNumbersForRoomId } from "@/lib/roomClassMap";
 import { weekdayKo } from "@/lib/utils";
 import type { AssignmentIndexes, ExamLookups } from "./constraintIndexes";
-import { isChiefOrAssistantDutyName, periodKey, roomTimeKey } from "./constraintIndexes";
+import { isChiefOrAssistantDutyName, periodKey } from "./constraintIndexes";
 
 export type ConstraintContext = {
   exam: Exam;
@@ -641,66 +641,6 @@ export function checkConsecutiveChiefAssistant(
   return OK;
 }
 
-function chiefAssistantSlotIdsInRoom(ctx: ConstraintContext, slot: DutySlot): string[] {
-  if (ctx.lookups) {
-    return (
-      ctx.lookups.chiefAssistantSlotIdsByRoomTime.get(roomTimeKey(slot.date, slot.period, slot.roomId)) ??
-      []
-    );
-  }
-  return ctx.exam.dutySlots
-    .filter(
-      (s) =>
-        s.date === slot.date &&
-        s.period === slot.period &&
-        s.roomId === slot.roomId &&
-        isChiefOrAssistantSlot(ctx, s),
-    )
-    .map((s) => s.id);
-}
-
-function slotHolderId(ctx: ConstraintContext, dutySlotId: string): string | undefined {
-  if (ctx.indexes) return ctx.indexes.slotTeacher.get(dutySlotId);
-  return ctx.assignments.find((a) => a.dutySlotId === dutySlotId)?.teacherId;
-}
-
-function teacherById(ctx: ConstraintContext, id: string): Teacher | undefined {
-  return ctx.lookups?.teacherById.get(id) ?? ctx.exam.teachers.find((t) => t.id === id);
-}
-
-/**
- * C12: 같은 고사실·같은 교시의 정·부감독은 남녀 혼성이어야 한다.
- * 그 고사실의 정·부 자리가 이 배정으로 모두 찰 때만 판정한다 (빈자리가 남으면 아직 혼성으로 채울 수 있다).
- * 성별이 비어 있는 교사가 한 명이라도 있으면 판정하지 않는다.
- */
-export function checkChiefAssistantGenderMix(
-  ctx: ConstraintContext,
-  slot: DutySlot,
-  teacher: Teacher,
-): ConstraintCheck {
-  if (!teacher.gender || !isChiefOrAssistantSlot(ctx, slot)) return OK;
-  const others = chiefAssistantSlotIdsInRoom(ctx, slot).filter((id) => id !== slot.id);
-  if (others.length === 0) return OK;
-  const partners: Teacher[] = [];
-  for (const id of others) {
-    const holderId = slotHolderId(ctx, id);
-    if (!holderId) return OK;
-    const partner = teacherById(ctx, holderId);
-    if (!partner?.gender) return OK;
-    partners.push(partner);
-  }
-  if (partners.some((p) => p.gender !== teacher.gender)) return OK;
-  return {
-    ok: false,
-    reason: {
-      code: "C12",
-      message: `같은 고사실 정·부감독이 모두 ${teacher.gender}입니다 (${partners
-        .map((p) => p.name)
-        .join(", ")}) — 남녀 혼성으로 배정해야 합니다`,
-    },
-  };
-}
-
 export const ALL_CHECKS: Array<(
   ctx: ConstraintContext,
   slot: DutySlot,
@@ -718,7 +658,6 @@ export const ALL_CHECKS: Array<(
   checkC7DailyLimit,
   checkC7Buffer,
   checkConsecutiveChiefAssistant,
-  checkChiefAssistantGenderMix,
 ];
 
 /** 통과 여부만 필요할 때 — 첫 실패에서 멈춘다. evaluateAll(...).ok 와 결과가 같다. */

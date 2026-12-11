@@ -62,12 +62,6 @@ export const FINAL_RULE_CATALOG: Array<{
     required: true,
   },
   {
-    code: "C12",
-    label: "C12",
-    description: "정·부감독 — 같은 고사실 정·부는 남녀 혼성 (STEP 4 성별 입력 교사만)",
-    required: true,
-  },
-  {
     code: "C10",
     label: "C10",
     description: "담임 — 본인 반 고사실 배정 불가 (C2 예외)",

@@ -76,18 +76,6 @@ const ruleTeacherNames: RuleFn = (exam) => {
       );
     }
   });
-  // C12 남녀 혼성은 성별을 입력한 교사끼리만 판정한다
-  const missingGender = exam.teachers.filter((t) => !t.gender);
-  if (missingGender.length > 0) {
-    const sample = missingGender.slice(0, 5).map((t) => t.name).join(", ");
-    issues.push(
-      makeIssue(
-        "teacher.gender-missing",
-        "warning",
-        `성별 미입력 ${missingGender.length}명 (${sample}${missingGender.length > 5 ? " …" : ""}) — 정·부감독 남녀 혼성 규칙(C12)에서 빠집니다. STEP 4에서 입력하세요`,
-      ),
-    );
-  }
   // Homeroom uniqueness check
   const hr = new Map<string, string[]>();
   for (const t of exam.teachers) {

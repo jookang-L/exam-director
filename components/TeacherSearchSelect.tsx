@@ -31,8 +31,7 @@ function matchesTeacher(teacher: Teacher, query: string): boolean {
 function teacherLabel(t: Teacher): string {
   const homeroom =
     t.homeroomGrade && t.homeroomClass ? ` · ${t.homeroomGrade}-${t.homeroomClass}` : "";
-  const gender = t.gender ? ` · ${t.gender}` : "";
-  return `${t.name} (${t.subject})${homeroom}${gender}`;
+  return `${t.name} (${t.subject})${homeroom}`;
 }
 
 export function TeacherSearchSelect({
