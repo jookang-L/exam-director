@@ -28,7 +28,8 @@ import { downloadBlob, weekdayKo } from "@/lib/utils";
  * - 시험도 감독 칸도 없는 학년(예: 3학년)은 열을 통째로 뺀다.
  * - 2층 특별실 복도감독(2층과학실A) 칸은 시험이 있는 2층과학실C까지 넓혀 병합한다 (2층음악실A~2층과학실C).
  * - 감독·글자가 없는 빈 칸은 같은 학년 안에서 이어진 것끼리 병합한다. 과목 줄은 과목 줄끼리,
- *   정/부 두 줄은 한 번에(위아래까지), 「복도」 줄은 「복도」 줄끼리. 여러 열을 합친 빈 칸은 열 색을 칠하지 않는다.
+ *   정/부 두 줄은 한 번에(위아래까지), 「복도」 줄은 「복도」 줄끼리.
+ *   빈 칸은 한 칸짜리까지 모두 연한 빨강(빨강, 강조 2, 40% 더 밝게)으로 칠해 감독 칸과 구분한다.
  */
 
 /** 감독표 만들기 옵션 */
@@ -124,6 +125,8 @@ const COLUMN_PASTELS = ["FFFFF2CC", "FFDDEBF7", "FFE2EFDA", "FFFCE4D6", "FFE4DFE
 const LABEL_FILL_SUBJECT = "FF1F3864";
 const LABEL_FILL_DUTY = "FF375623";
 const WHITE = "FFFFFFFF";
+/** 「파일 내보내기 3」 빈 칸(병합한 곳) 음영 — 엑셀 테마 「빨강, 강조 2, 40% 더 밝게」(C0504D → D99694) */
+const EMPTY_FILL = "FFD99694";
 
 type ColKind = "class" | "special" | "integrated";
 
@@ -641,7 +644,7 @@ function buildDateSheet(
       setNameCell(ws, r2, columns[g.from].col, named[0].single);
     }
 
-    // 「파일 내보내기 3」: 감독이 없는 빈 칸은 정/부 두 줄을 한 번에, 이어진 열끼리 병합 (여러 열이면 열 색 없음)
+    // 「파일 내보내기 3」: 감독이 없는 빈 칸은 정/부 두 줄을 한 번에, 이어진 열끼리 병합하고 빈 칸 음영을 칠한다
     if (mergeEmptyCells) {
       const empty = columns
         .map((_, ci) => ci)
@@ -652,7 +655,8 @@ function buildDateSheet(
         });
       for (const [from, to] of runsWithinGrade(columns, empty)) {
         ws.mergeCellsWithoutStyle(r2, columns[from].col, r3, columns[to].col);
-        setNameCell(ws, r2, columns[from].col, undefined, from === to ? columns[from].fill : undefined);
+        setNameCell(ws, r2, columns[from].col, undefined);
+        paintEmpty(ws, [r2, r3], columns[from].col, columns[to].col);
         for (let i = from; i <= to; i++) classOff.add(i);
       }
     }
@@ -692,10 +696,11 @@ function buildDateSheet(
       }
       const open = columns.map((_, ci) => ci).filter((ci) => !covered.has(columns[ci].col));
       if (mergeEmptyCells) {
-        // 「파일 내보내기 3」: 「복도」 줄의 빈 칸은 「복도」 줄끼리 병합 (여러 열이면 열 색 없음)
+        // 「파일 내보내기 3」: 「복도」 줄의 빈 칸은 「복도」 줄끼리 병합하고 빈 칸 음영을 칠한다
         for (const [from, to] of runsWithinGrade(columns, open)) {
           if (to > from) ws.mergeCellsWithoutStyle(r4, columns[from].col, r4, columns[to].col);
-          setNameCell(ws, r4, columns[from].col, undefined, from === to ? columns[from].fill : undefined);
+          setNameCell(ws, r4, columns[from].col, undefined);
+          paintEmpty(ws, [r4], columns[from].col, columns[to].col);
         }
       } else {
         for (const ci of open) setNameCell(ws, r4, columns[ci].col, undefined, columns[ci].fill);
@@ -714,6 +719,8 @@ function buildDateSheet(
         if (fill) cell.fill = solid(fill);
       }
       if (fill) labelBoxes.push({ r: r1, from: columns[g.from].col, to: columns[g.to].col });
+      // 「파일 내보내기 3」: 과목 줄의 빈 칸도 빈 칸 음영 (테두리는 보통 선 그대로)
+      else if (mergeEmptyCells && isEmptyLabelGroup(g)) paintEmpty(ws, [r1], columns[g.from].col, columns[g.to].col);
     }
   }
 
@@ -943,13 +950,28 @@ function runsWithinGrade(columns: GridColumn[], indexes: number[]): Array<[numbe
   return runs;
 }
 
+/** 과목 줄에서 글자·색이 없는 빈 그룹 */
+function isEmptyLabelGroup(g: LabelGroup): boolean {
+  return g.key === "" && !g.text;
+}
+
+/** 「파일 내보내기 3」 빈 칸 음영 — 병합 범위의 모든 칸에 칠한다 */
+function paintEmpty(ws: ExcelJS.Worksheet, rows: number[], fromCol: number, toCol: number) {
+  for (const r of rows) for (let c = fromCol; c <= toCol; c++) ws.getCell(r, c).fill = solid(EMPTY_FILL);
+}
+
 /** 과목 줄에서 글자·색이 없는 빈 그룹이 이어지면(같은 학년 안) 하나로 합친다 */
 function joinEmptyLabelGroups(groups: LabelGroup[], columns: GridColumn[]): LabelGroup[] {
   const out: LabelGroup[] = [];
   for (const g of groups) {
     const prev = out[out.length - 1];
-    const isEmpty = (x: LabelGroup) => x.key === "" && !x.text;
-    if (prev && isEmpty(prev) && isEmpty(g) && prev.to + 1 === g.from && columns[prev.to].grade === columns[g.from].grade) {
+    if (
+      prev &&
+      isEmptyLabelGroup(prev) &&
+      isEmptyLabelGroup(g) &&
+      prev.to + 1 === g.from &&
+      columns[prev.to].grade === columns[g.from].grade
+    ) {
       prev.to = g.to;
     } else {
       out.push({ ...g });

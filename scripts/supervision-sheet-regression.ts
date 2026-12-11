@@ -466,10 +466,24 @@ assert.equal(buildSupervisionSheetWorkbook(createEmptyExam("빈 시험")).workbo
   assert.equal(mergeAtIn(ss, L2, s1(1)), spanIn(ss, L2, s1(1), L2, s1(9)), "1학년 1~9반 빈 과목 칸");
   assert.equal(mergeAtIn(ss, L2, s2(1)), spanIn(ss, L2, s2(1), L2, s2(15)));
   assert.equal(mergeAtIn(bs, L2, colAt(bs, 1, 1)), undefined, "기존 감독표 과목 줄은 그대로");
-  // 여러 열을 합친 빈 칸은 열 색 없음, 한 열짜리는 열 색 유지
-  const fillAt = (r: number, c: number) => (ss.getCell(r, c).fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb;
-  assert.equal(fillAt(N2a, s2(1)), undefined);
-  assert.equal(fillAt(N2a, s2("2층과학실B")), (ss.getCell(3, s2("2층과학실B")).fill as { fgColor?: { argb?: string } }).fgColor?.argb);
+  // 빈 칸 음영: 빨강, 강조 2, 40% 더 밝게 (D99694) — 한 칸짜리까지, 과목·정부·복도 줄 모두. 감독 칸·교과 칸은 그대로
+  const EMPTY = "FFD99694";
+  const fillIn = (s: typeof bs, r: number, c: number) =>
+    (s.getCell(r, c).fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb;
+  assert.equal(fillIn(ss, N2a, s2(1)), EMPTY, "여러 열을 합친 정/부 빈 칸");
+  assert.equal(fillIn(ss, N2b, s2(15)), EMPTY, "병합 범위의 모든 칸에 칠한다");
+  assert.equal(fillIn(ss, N2a, s2("2층과학실B")), EMPTY, "한 칸짜리 빈 칸도");
+  assert.equal(fillIn(ss, H2, s1(1)), EMPTY, "복도 줄 빈 칸");
+  assert.equal(fillIn(ss, L2, s1(1)), EMPTY, "과목 줄 빈 칸");
+  assert.equal(fillIn(ss, L2, s1(10)), "FF1F3864", "교과 칸은 남색 그대로");
+  assert.notEqual(fillIn(ss, N2a, s2("2층과학실A")), EMPTY, "감독이 있는 칸은 칠하지 않는다");
+  assert.notEqual(fillIn(ss, H2, s1(10)), EMPTY, "복도감독 이름 칸은 칠하지 않는다");
+  assert.notEqual(fillIn(ss, H2, s2("4층정보실")), EMPTY, "다른 학년 복도감독 표시(「1-10」) 칸도 칠하지 않는다");
+  assert.equal(fillIn(ss, H2, s2("4층음악실B")), EMPTY, "한 칸짜리 복도 줄 빈 칸도 칠한다");
+  assert.equal(ss.getCell(L2, s1(1)).border?.top?.style, "thin", "빈 칸 테두리는 보통 선");
+  for (const r of [L2, N2a, N2b, H2]) {
+    for (let c = 3; c <= bs.columnCount; c++) assert.notEqual(fillIn(bs, r, c), EMPTY, "기존 감독표는 빈 칸 음영 없음");
+  }
 }
 
 console.log("supervision-sheet regression: ok");
