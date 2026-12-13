@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { createEmptyExam, type Exam } from "../lib/types";
-import { buildSupervisionSheetWorkbook, SUBJECT_SHEET_OPTIONS } from "../lib/io/supervisionSheetExcel";
+import {
+  buildSubjectSupervisionSheetWorkbooksByDay,
+  buildSupervisionSheetWorkbook,
+  buildSupervisionSheetWorkbooksByDay,
+  SUBJECT_SHEET_OPTIONS,
+} from "../lib/io/supervisionSheetExcel";
 
 // 작은 가상 시험으로 「감독표 양식」 엑셀의 서식 규칙을 확인한다.
 const DATE = "2026-10-12"; // 월요일
@@ -566,6 +571,26 @@ assert.equal(buildSupervisionSheetWorkbook(createEmptyExam("빈 시험")).workbo
   const plain = sheetFor();
   assert.equal(plain.getCell(4, 3).value, "수업");
   for (const r of [4, 5, 6]) assert.notEqual(fill(plain, r, 3), "FFD99694", "기존 감독표의 수업 칸은 그대로");
+
+  // 「파일 내보내기 3」의 감독시간표(일별): 날짜별 파일의 시트가 「전체」 파일의 같은 날짜 시트와 같다
+  const whole = buildSupervisionSheetWorkbook(ex, SUBJECT_SHEET_OPTIONS).workbook;
+  const byDay = buildSubjectSupervisionSheetWorkbooksByDay(ex);
+  assert.deepEqual(
+    byDay.map((d) => d.filename),
+    ["수업음영시험_감독시간표(교과목명)_12.14(월).xlsx", "수업음영시험_감독시간표(교과목명)_12.15(화).xlsx"],
+  );
+  const snapshot = (ws: typeof s) => {
+    const m = ws.model as unknown as { merges: string[]; rows: unknown; conditionalFormattings: unknown };
+    return JSON.stringify([ws.name, m.merges, m.rows, m.conditionalFormattings]);
+  };
+  byDay.forEach((d, i) => {
+    assert.equal(d.workbook.worksheets.length, 1);
+    assert.equal(snapshot(d.workbook.worksheets[0]), snapshot(whole.worksheets[i]), `${d.date} 일별 = 전체의 같은 시트`);
+  });
+  // 기존(내보내기 2) 일별 파일 이름·양식은 그대로
+  const oldByDay = buildSupervisionSheetWorkbooksByDay(ex);
+  assert.equal(oldByDay[0].filename, "수업음영시험_감독시간표_12.14(월).xlsx");
+  assert.notEqual(fill(oldByDay[0].workbook.worksheets[0], 5, 3), "FFD99694");
 }
 
 console.log("supervision-sheet regression: ok");

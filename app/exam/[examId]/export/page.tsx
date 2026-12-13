@@ -9,6 +9,7 @@ import { FileSpreadsheet, FileJson } from "lucide-react";
 import { exportTeacherGridWorkbook, exportTeacherGridWorkbooksByDay } from "@/lib/io/teacherGridExcel";
 import {
   exportSubjectSupervisionSheetWorkbook,
+  exportSubjectSupervisionSheetWorkbooksByDay,
   exportSupervisionSheetWorkbook,
   exportSupervisionSheetWorkbooksByDay,
 } from "@/lib/io/supervisionSheetExcel";
@@ -94,12 +95,28 @@ export default function ExportPage() {
     try {
       const { warnings } = await exportSubjectSupervisionSheetWorkbook(exam);
       toast({
-        title: "감독시간표(교과목명) 엑셀을 다운로드했습니다.",
+        title: "감독시간표(전체·교과목명) 엑셀을 다운로드했습니다.",
         description: warningText(warnings),
         variant: "success",
       });
     } catch (err) {
-      failToast("감독시간표(교과목명) 내보내기 실패", err);
+      failToast("감독시간표(전체·교과목명) 내보내기 실패", err);
+    }
+  };
+
+  const exportSubjectSheetByDay = async () => {
+    setBusy(true);
+    try {
+      const { count, warnings } = await exportSubjectSupervisionSheetWorkbooksByDay(exam);
+      toast({
+        title: `감독시간표(일별·교과목명) ${count}개 파일을 다운로드했습니다.`,
+        description: warningText(warnings),
+        variant: "success",
+      });
+    } catch (err) {
+      failToast("감독시간표(일별·교과목명) 내보내기 실패", err);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -209,28 +226,50 @@ export default function ExportPage() {
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-lg font-semibold">파일 내보내기 3 · 3학년 시험X</h2>
+        <h2 className="text-lg font-semibold">파일 내보내기 3 · 2학기 2회 정기시험(3학년 시험X)</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <ExportCard
-            title="감독시간표(교과목명)"
+            title="감독시간표(전체)"
             description={
               <>
-                날짜별 시트 · 시험 교과명을 흰색 굵은 글씨로 표시
+                날짜별 시트 · 시험 교과명 표시
                 <br />
                 시험·감독이 없는 학년(3학년) 열은 빼고 출력
-                <br />
-                감독이 없는 빈 칸·수업 칸은 병합 · 연한 빨강 음영
-                <br />
-                교시는 굵은 선으로 구분 · 이름을 검색하면 그 감독 칸만 연한 빨강
               </>
             }
-            label="감독시간표(교과목명) 내보내기"
+            label="감독시간표(전체) 내보내기"
             icon={sheetIcon}
             onClick={exportSubjectSheet}
           />
+          <ExportCard
+            title="감독시간표(일별)"
+            description={
+              <>
+                「전체」와 같은 양식, 시험일마다 엑셀 1개씩
+                <br />({dayCount}개 파일)
+              </>
+            }
+            label="감독시간표(일별) 내보내기"
+            icon={sheetIcon}
+            onClick={exportSubjectSheetByDay}
+            disabled={busy || dayCount === 0}
+          />
+          <ExportCard
+            title="감독누계(일별)"
+            description={
+              <>
+                시험일마다 그날까지의 누계 (화요일 = 월 + 화)
+                <br />({dayCount}개 파일 · 내보내기 2와 같은 파일)
+              </>
+            }
+            label="감독누계(일별) 내보내기"
+            icon={sheetIcon}
+            onClick={exportSummaryByDay}
+            disabled={busy || dayCount === 0}
+          />
         </div>
         <p className="text-xs text-muted-foreground">
-          교과명이 칸보다 길면 같은 학년의 옆 빈 칸까지 병합해 적습니다 (다른 시험·자습·복도 칸은 넘지 않음).
+          감독시간표는 교과명을 흰색 굵은 글씨로 적습니다. 교과명이 칸보다 길면 같은 학년의 옆 빈 칸까지 병합해 적습니다 (다른 시험·자습·복도 칸은 넘지 않음).
           2층 특별실 복도감독은 2층음악실A부터 시험 있는 2층과학실C까지 한 칸으로 적습니다. 빈 칸은 과목 줄·정/부
           줄(위아래 함께)·복도 줄을 각각 따로 병합하고, 빈 칸과 수업 칸은 연한 빨강(빨강, 강조 2, 40% 더 밝게)으로 칠합니다.
           교시 사이는 굵은 선으로 나눕니다. 표 오른쪽 「이름」 칸에 이름을 적으면 그 감독 칸만 연한 빨강으로 표시되고
@@ -241,7 +280,9 @@ export default function ExportPage() {
       <Card>
         <CardHeader>
           <CardTitle>미리보기 (감독표 양식)</CardTitle>
-          <CardDescription>「감독시간표(전체)」로 받는 엑셀과 같은 모양입니다. 날짜 탭으로 바꿔 볼 수 있습니다.</CardDescription>
+          <CardDescription>
+            「파일 내보내기 1」의 「감독시간표(전체)」로 받는 엑셀과 같은 모양입니다. 날짜 탭으로 바꿔 볼 수 있습니다.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <SupervisionSheetPreview exam={exam} />

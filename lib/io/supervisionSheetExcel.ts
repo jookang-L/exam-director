@@ -243,23 +243,41 @@ export async function exportSubjectSupervisionSheetWorkbook(exam: Exam): Promise
   return { warnings };
 }
 
+type DayWorkbook = { date: string; filename: string; workbook: ExcelJS.Workbook; warnings: string[] };
+
+function buildByDay(exam: Exam, options: SupervisionSheetOptions, fileTag: string): DayWorkbook[] {
+  return examDays(exam).map((date) => {
+    const { workbook, warnings } = buildSupervisionSheetWorkbook(exam, { ...options, dates: [date] });
+    return { date, filename: `${exam.name || "exam"}_${fileTag}_${dayFileLabel(date)}.xlsx`, workbook, warnings };
+  });
+}
+
 /**
  * 감독시간표(일별) — 시험일마다 엑셀 1개(그날 시트 하나). 양식에 맞지 않는 항목은 warnings로 돌려준다.
  * 시험일 수만큼 파일이 차례로 내려받아진다.
  */
-export function buildSupervisionSheetWorkbooksByDay(
-  exam: Exam,
-): Array<{ date: string; filename: string; workbook: ExcelJS.Workbook; warnings: string[] }> {
-  return examDays(exam).map((date) => {
-    const { workbook, warnings } = buildSupervisionSheetWorkbook(exam, { dates: [date] });
-    return { date, filename: `${exam.name || "exam"}_감독시간표_${dayFileLabel(date)}.xlsx`, workbook, warnings };
-  });
+export function buildSupervisionSheetWorkbooksByDay(exam: Exam): DayWorkbook[] {
+  return buildByDay(exam, {}, "감독시간표");
+}
+
+/** 「파일 내보내기 3」의 감독시간표(일별) — 날짜별 파일의 시트가 「전체」 파일의 같은 날짜 시트와 같다. */
+export function buildSubjectSupervisionSheetWorkbooksByDay(exam: Exam): DayWorkbook[] {
+  return buildByDay(exam, SUBJECT_SHEET_OPTIONS, "감독시간표(교과목명)");
 }
 
 export async function exportSupervisionSheetWorkbooksByDay(
   exam: Exam,
 ): Promise<{ count: number; warnings: string[] }> {
-  const built = buildSupervisionSheetWorkbooksByDay(exam);
+  return downloadByDay(buildSupervisionSheetWorkbooksByDay(exam));
+}
+
+export async function exportSubjectSupervisionSheetWorkbooksByDay(
+  exam: Exam,
+): Promise<{ count: number; warnings: string[] }> {
+  return downloadByDay(buildSubjectSupervisionSheetWorkbooksByDay(exam));
+}
+
+async function downloadByDay(built: DayWorkbook[]): Promise<{ count: number; warnings: string[] }> {
   if (built.length === 0) {
     throw new Error("내보낼 시험 날짜가 없습니다. STEP 2 시험표와 STEP 8 감독 슬롯을 먼저 만들어 주세요.");
   }
