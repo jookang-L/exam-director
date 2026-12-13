@@ -64,6 +64,10 @@ export default function ExportPage() {
   const warningText = (warnings: string[]) =>
     warnings.length > 0 ? `양식에 맞지 않는 항목 ${warnings.length}건 — 미리보기 아래 목록을 확인하세요.` : undefined;
 
+  // 「파일 내보내기 3」의 경고는 미리보기 목록(내보내기 1)에 없을 수 있어 알림에 내용을 직접 적는다
+  const subjectWarningText = (warnings: string[]) =>
+    warnings.length > 1 ? `${warnings[0]} 외 ${warnings.length - 1}건` : warnings[0];
+
   const exportSheet = async () => {
     try {
       const { warnings } = await exportSupervisionSheetWorkbook(exam);
@@ -95,12 +99,12 @@ export default function ExportPage() {
     try {
       const { warnings } = await exportSubjectSupervisionSheetWorkbook(exam);
       toast({
-        title: "감독시간표(전체·교과목명) 엑셀을 다운로드했습니다.",
-        description: warningText(warnings),
+        title: "감독시간표(전체) 엑셀을 다운로드했습니다.",
+        description: subjectWarningText(warnings),
         variant: "success",
       });
     } catch (err) {
-      failToast("감독시간표(전체·교과목명) 내보내기 실패", err);
+      failToast("감독시간표(전체) 내보내기 실패", err);
     }
   };
 
@@ -109,12 +113,12 @@ export default function ExportPage() {
     try {
       const { count, warnings } = await exportSubjectSupervisionSheetWorkbooksByDay(exam);
       toast({
-        title: `감독시간표(일별·교과목명) ${count}개 파일을 다운로드했습니다.`,
-        description: warningText(warnings),
+        title: `감독시간표(일별) ${count}개 파일을 다운로드했습니다.`,
+        description: subjectWarningText(warnings),
         variant: "success",
       });
     } catch (err) {
-      failToast("감독시간표(일별·교과목명) 내보내기 실패", err);
+      failToast("감독시간표(일별) 내보내기 실패", err);
     } finally {
       setBusy(false);
     }
@@ -234,7 +238,7 @@ export default function ExportPage() {
               <>
                 날짜별 시트 · 시험 교과명 표시
                 <br />
-                시험·감독이 없는 학년(3학년) 열은 빼고 출력
+                3학년은 수업 있는 날 반별 수업 교사 표시
               </>
             }
             label="감독시간표(전체) 내보내기"
@@ -272,8 +276,10 @@ export default function ExportPage() {
           감독시간표는 교과명을 흰색 굵은 글씨로 적습니다. 교과명이 칸보다 길면 같은 학년의 옆 빈 칸까지 병합해 적습니다 (다른 시험·자습·복도 칸은 넘지 않음).
           2층 특별실 복도감독은 2층음악실A부터 시험 있는 2층과학실C까지 한 칸으로 적습니다. 빈 칸은 과목 줄·정/부
           줄(위아래 함께)·복도 줄을 각각 따로 병합하고, 빈 칸과 수업 칸은 연한 빨강(빨강, 강조 2, 40% 더 밝게)으로 칠합니다.
-          교시 사이는 굵은 선으로 나눕니다. 표 오른쪽 「이름」 칸에 이름을 적으면 그 감독 칸만 연한 빨강으로 표시되고
-          다른 이름 칸·빈 칸·수업 칸은 흰색이 됩니다. 이름을 지우면 원래대로 돌아옵니다.
+          시험이 없는 3학년은 STEP 6 시간표에 수업이 있는 날 1~13반 열을 두고 수업 교사 이름을 적으며, 이 이름은 감독 수에 세지
+          않습니다.
+          교시 사이는 굵은 선으로 나눕니다. 표 오른쪽 「이름」 칸에 이름을 적으면 그 이름의 감독 칸과 3학년 수업 칸만
+          연한 빨강으로 표시되고 다른 이름 칸·빈 칸·수업 칸은 흰색이 됩니다. 이름을 지우면 원래대로 돌아옵니다.
         </p>
       </section>
 

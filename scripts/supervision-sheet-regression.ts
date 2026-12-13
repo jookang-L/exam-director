@@ -577,7 +577,7 @@ assert.equal(buildSupervisionSheetWorkbook(createEmptyExam("빈 시험")).workbo
   const byDay = buildSubjectSupervisionSheetWorkbooksByDay(ex);
   assert.deepEqual(
     byDay.map((d) => d.filename),
-    ["수업음영시험_감독시간표(교과목명)_12.14(월).xlsx", "수업음영시험_감독시간표(교과목명)_12.15(화).xlsx"],
+    ["수업음영시험_감독시간표_12.14(월).xlsx", "수업음영시험_감독시간표_12.15(화).xlsx"],
   );
   const snapshot = (ws: typeof s) => {
     const m = ws.model as unknown as { merges: string[]; rows: unknown; conditionalFormattings: unknown };
@@ -591,6 +591,124 @@ assert.equal(buildSupervisionSheetWorkbook(createEmptyExam("빈 시험")).workbo
   const oldByDay = buildSupervisionSheetWorkbooksByDay(ex);
   assert.equal(oldByDay[0].filename, "수업음영시험_감독시간표_12.14(월).xlsx");
   assert.notEqual(fill(oldByDay[0].workbook.worksheets[0], 5, 3), "FFD99694");
+}
+
+// 12) 「파일 내보내기 3」: 시험 없는 3학년은 수업 있는 날 반 열을 두고 수업 교사 이름을 적는다
+{
+  const [MON, TUE] = ["2026-12-14", "2026-12-15"];
+  const ex: Exam = createEmptyExam("수업교사시험");
+  ex.gradeSchedule = [
+    { grade: 1, startDate: TUE, endDate: TUE },
+    { grade: 2, startDate: MON, endDate: TUE },
+    { grade: 3, startDate: "", endDate: "" },
+  ];
+  ex.teachers = ["가", "나", "다", "라"].map(teacher);
+  const exType = (name: string) => ex.dutyTypes.find((d) => d.name === name)!.id;
+  let n = 0;
+  const put = (date: string, roomId: string, duty: string, teacherId: string) => {
+    const id = `t${n++}`;
+    ex.dutySlots.push({ id, date, period: 1, roomId, dutyTypeId: exType(duty) });
+    ex.assignments.push({ id: `a${id}`, teacherId, dutySlotId: id, fixed: false });
+  };
+  put(MON, "r2-1", "정감독", "가");
+  put(MON, "r2-1", "부감독", "나");
+  put(TUE, "r1-1", "정감독", "다"); // 「다」는 감독도 하고 3학년 수업도 한다
+  put(TUE, "r1-1", "부감독", "라");
+  ex.examSlots = [
+    { id: "u1", date: MON, period: 1, grade: 2, subject: "국어", classes: [1] },
+    { id: "u2", date: TUE, period: 1, grade: 1, subject: "영어", classes: [1] },
+  ];
+  const lesson = (teacherId: string, weekday: "월" | "화", period: number, grade: 1 | 3, className: string) =>
+    ({ id: `l${n++}`, teacherId, weekday, period, grade, className, subject: "과목" });
+  ex.timetable = [
+    lesson("다", "화", 1, 3, "1"),
+    lesson("라", "화", 1, 3, "2"),
+    lesson("다", "화", 2, 3, "1"), // 감독·시험이 없는 교시도 수업이 있으면 적는다
+    lesson("가", "월", 1, 1, "1"), // 시험 보는 학년(1학년)의 수업은 적지 않는다
+    lesson("가", "화", 5, 3, "1"), // 시험 교시 수(4) 밖은 적지 않는다
+  ];
+
+  const result = buildSupervisionSheetWorkbook(ex, SUBJECT_SHEET_OPTIONS);
+  assert.deepEqual(result.warnings, [], "3학년 특별실은 열이 없다고 경고하지 않는다");
+  const [mon, tue] = result.workbook.worksheets;
+  type Sheet = typeof mon;
+  const gradeCols = (s: Sheet, g: number) => {
+    const out: number[] = [];
+    for (let c = 3; c <= s.columnCount; c++) if (s.getCell(2, c).value === `${g}학년`) out.push(c);
+    return out;
+  };
+  assert.equal(gradeCols(mon, 3).length, 0, "월요일은 3학년 수업이 없어 열이 없다");
+  const third = gradeCols(tue, 3);
+  assert.deepEqual(third.map((c) => tue.getCell(3, c).value), Array.from({ length: 13 }, (_, i) => i + 1), "반 열만");
+  const [c1, c2, c3] = third;
+  const merges = (tue.model as unknown as { merges: string[] }).merges;
+  const at = (r: number, c: number) => tue.getCell(r, c).address;
+  const fillOf = (r: number, c: number) =>
+    (tue.getCell(r, c).fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb;
+  assert.equal(tue.getCell(4, c1).value, "수업");
+  assert.ok(merges.includes(`${at(4, c1)}:${at(4, c2)}`), "「수업」 과목 줄은 이어진 반끼리 한 칸");
+  for (const [r, c, name] of [[5, c1, "다"], [5, c2, "라"], [8, c1, "다"]] as const) {
+    assert.equal(tue.getCell(r, c).value, name);
+    assert.ok(merges.includes(`${at(r, c)}:${at(r + 1, c)}`), "정/부 두 줄을 합친다");
+    assert.equal(fillOf(r, c), "FFD99694", "수업 칸과 같은 색");
+  }
+  assert.equal(tue.getCell(5, c3).value, null, "수업이 없는 반은 비운다");
+  assert.equal(tue.getCell(10, 1).value, null, "5교시 블록은 만들지 않는다");
+
+  // 감독 수는 수업 교사 이름 칸을 빼고 센다
+  const last = tue.getColumn(third[12]).letter;
+  let formula = "";
+  let search = "";
+  tue.eachRow((row) =>
+    row.eachCell((cell) => {
+      const v = cell.value as { formula?: string } | null;
+      if (v && typeof v === "object" && v.formula) formula = v.formula;
+      if (cell.value === "이름") search = `$${tue.getColumn(cell.col).letter}$6`;
+    }),
+  );
+  const count = (ref: string) => `COUNTIF(${ref},"*"&${search}&"*")`;
+  const [a, b] = [tue.getColumn(c1).letter, tue.getColumn(c2).letter];
+  assert.equal(
+    formula,
+    `IF(${search}="","",${count(`$C$2:$${last}$9`)}-${count(`$${a}$5:$${b}$5`)}-${count(`$${a}$8:$${a}$8`)})`,
+  );
+
+  // 기존 감독표는 3학년 열은 두되 수업 교사는 적지 않는다
+  const plain = buildSupervisionSheetWorkbook(ex).workbook.worksheets[1];
+  assert.equal(plain.getCell(5, gradeCols(plain, 3)[0]).value, null);
+
+  // 일별 파일의 시트는 「전체」의 같은 날짜 시트와 같다 (월요일은 3학년 열 없이)
+  const snapshot = (ws: Sheet) => {
+    const m = ws.model as unknown as { merges: string[]; rows: unknown; conditionalFormattings: unknown };
+    return JSON.stringify([ws.name, m.merges, m.rows, m.conditionalFormattings]);
+  };
+  // (위에서 getCell로 읽은 시트는 빈 칸이 생겨 있으므로 새로 만들어 비교한다)
+  const whole = buildSupervisionSheetWorkbook(ex, SUBJECT_SHEET_OPTIONS).workbook;
+  buildSubjectSupervisionSheetWorkbooksByDay(ex).forEach((d, i) => {
+    assert.equal(snapshot(d.workbook.worksheets[0]), snapshot(whole.worksheets[i]), d.date);
+  });
+
+  // 고사실이 없는 반의 수업은 경고로 알린다
+  ex.timetable.push(lesson("라", "화", 1, 3, "14"));
+  assert.ok(
+    buildSupervisionSheetWorkbook(ex, SUBJECT_SHEET_OPTIONS).warnings.some((w) => w.includes("3-14")),
+    "반 열이 없는 수업",
+  );
+
+  // 교사 명단에서 지운 교사의 수업은 비워 두지 않고 표시 + 경고
+  ex.timetable = [lesson("없는교사", "화", 1, 3, "1")];
+  const gone = buildSupervisionSheetWorkbook(ex, SUBJECT_SHEET_OPTIONS);
+  const goneTue = gone.workbook.worksheets[1];
+  assert.equal(goneTue.getCell(5, gradeCols(goneTue, 3)[0]).value, "(교사 없음)");
+  assert.ok(gone.warnings.some((w) => w.includes("교사 명단에 없는 수업 1건")), "지운 교사 경고");
+
+  // 3학년 반에 감독 칸이 겹치면 감독을 적고 알린다
+  ex.timetable = [lesson("다", "화", 1, 3, "1")];
+  put(TUE, "r3-1", "자습감독", "라");
+  const clash = buildSupervisionSheetWorkbook(ex, SUBJECT_SHEET_OPTIONS);
+  const clashTue = clash.workbook.worksheets[1];
+  assert.equal(clashTue.getCell(5, gradeCols(clashTue, 3)[0]).value, "라");
+  assert.ok(clash.warnings.some((w) => w.includes("3-1: 감독 칸과 수업이 겹쳐")), "겹침 경고");
 }
 
 console.log("supervision-sheet regression: ok");

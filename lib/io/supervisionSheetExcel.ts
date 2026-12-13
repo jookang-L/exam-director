@@ -25,14 +25,15 @@ import { downloadBlob, weekdayKo } from "@/lib/utils";
  *
  * 「파일 내보내기 3」(SUBJECT_SHEET_OPTIONS)은 같은 양식에 아래만 다르다.
  * - 과목 줄 남색 칸에 시험 교과명을 흰색 굵은 글씨로 적는다. 칸이 좁으면 양옆의 빈 칸을 붙여 병합한다 (layoutExamLabels).
- * - 시험도 감독 칸도 없는 학년(예: 3학년)은 열을 통째로 뺀다.
+ * - 시험도 감독 칸도 없는 학년(예: 3학년)은 열을 통째로 뺀다. 단, 그날 STEP 6 시간표에 그 학년 수업이 있으면
+ *   반 열만 두고 과목 줄에 「수업」, 이름 칸에 수업 교사 이름을 적는다 (칸 색은 「수업」 칸과 같고, 감독 수에는 세지 않는다).
  * - 2층 특별실 복도감독(2층과학실A) 칸은 시험이 있는 2층과학실C까지 넓혀 병합한다 (2층음악실A~2층과학실C).
  * - 감독·글자가 없는 빈 칸은 같은 학년 안에서 이어진 것끼리 병합한다. 과목 줄은 과목 줄끼리,
  *   정/부 두 줄은 한 번에(위아래까지), 「복도」 줄은 「복도」 줄끼리.
  *   빈 칸은 한 칸짜리까지 모두 연한 빨강(빨강, 강조 2, 40% 더 밝게)으로 칠해 감독 칸과 구분한다.
  *   수업 중인 학년의 「수업」 칸과 그 아래 빈 덩어리도 같은 색이다.
  * - 교시 블록 사이(머리글과 1교시 사이, 맨 아래 포함)는 가장 굵은 선.
- * - 이름 검색 칸(감독 수 조회)에 이름을 적으면 그 이름이 든 감독 칸만 연한 빨강이 되고,
+ * - 이름 검색 칸(감독 수 조회)에 이름을 적으면 그 이름이 든 감독 칸과 수업 교사 칸만 연한 빨강이 되고,
  *   다른 이름 칸과 빈 칸·「수업」 칸은 흰색이 된다 (조건부 서식). 머리글과 교과·자습·복도 줄 색은 그대로다.
  */
 
@@ -44,20 +45,23 @@ export type SupervisionSheetOptions = {
   subjectNames?: boolean;
   /** 시험도 감독 칸도 없는 학년의 열을 뺀다 */
   hideEmptyGrades?: boolean;
+  /** 시험이 없는 학년은 그날 수업 교사 이름을 반 칸에 적는다 (hideEmptyGrades로 뺄 학년도 반 열은 남긴다) */
+  lessonTeachers?: boolean;
   /** 2층 특별실 복도감독 칸을 시험이 있는 2층과학실C까지 넓혀 병합한다 */
   spanSecondFloorHall?: boolean;
   /** 빈 칸을 줄별로(과목 줄 / 정·부 두 줄 / 복도 줄) 같은 학년 안에서 병합하고 연한 빨강으로 칠한다 (수업 칸 포함) */
   mergeEmptyCells?: boolean;
   /** 교시 블록 사이에 가장 굵은 선을 긋는다 */
   thickPeriodLines?: boolean;
-  /** 이름 검색 칸에 적은 이름의 감독 칸만 연한 빨강으로 보이게 하는 조건부 서식을 넣는다 */
+  /** 이름 검색 칸에 적은 이름의 감독·수업 교사 칸만 연한 빨강으로 보이게 하는 조건부 서식을 넣는다 */
   highlightSearch?: boolean;
 };
 
-/** 「파일 내보내기 3」 — 교과명을 적고 시험 없는 학년(3학년) 열을 뺀 감독표 (머리말의 「아래만 다르다」 항목 전부) */
+/** 「파일 내보내기 3」 — 교과명을 적고 시험 없는 학년(3학년)은 수업 교사를 적는 감독표 (머리말의 「아래만 다르다」 항목 전부) */
 export const SUBJECT_SHEET_OPTIONS: SupervisionSheetOptions = {
   subjectNames: true,
   hideEmptyGrades: true,
+  lessonTeachers: true,
   spanSecondFloorHall: true,
   mergeEmptyCells: true,
   thickPeriodLines: true,
@@ -171,6 +175,15 @@ type GridColumn = {
 
 type Role = "chief" | "assist" | "study" | "hall";
 
+/** 시험 없는 학년의 그날 수업 한 칸 */
+type Lesson = { grade: Grade; period: number; className: string; teachers: string[] };
+
+/** 수업 교사 이름 칸의 과목 줄 그룹 — 이름 칸을 한 덩어리로 합치는 「수업」 그룹과 구분한다 */
+const LESSON_GROUP = "lesson";
+
+/** 시간표의 교사가 교사 명단에 없을 때 수업 칸에 적는 글자 */
+const NO_TEACHER = "(교사 없음)";
+
 type CellContent = {
   /** 과목 줄에 적는 글자 (수업·자습·복도). 시험 교과는 비운다 (교과명은 layoutExamLabels가 그룹 단위로 적는다). */
   label: string;
@@ -178,8 +191,10 @@ type CellContent = {
   group: string;
   chief?: string;
   assist?: string;
-  /** 자습·복도: 정/부 두 줄을 합쳐 한 칸에 이름 하나 */
+  /** 자습·복도·수업: 정/부 두 줄을 합쳐 한 칸에 이름 하나 */
   single?: string;
+  /** single이 감독이 아니라 수업 교사 이름 */
+  lesson?: boolean;
 };
 
 export type SupervisionSheetResult = {
@@ -197,8 +212,9 @@ export function buildSupervisionSheetWorkbook(
   wb.created = new Date();
   const warnings: string[] = [];
 
-  const columns = buildColumns(exam, warnings, !!options?.hideEmptyGrades);
-  if (columns.length === 0) {
+  const hideEmptyGrades = !!options?.hideEmptyGrades;
+  const dutyColumns = buildColumns(exam, warnings, hideEmptyGrades);
+  if (dutyColumns.length === 0) {
     warnings.push("양식에 맞는 고사실(예: 1-1, 2-3, 2-기술실)이 없어 감독표를 만들 수 없습니다.");
     return { workbook: wb, warnings };
   }
@@ -210,7 +226,12 @@ export function buildSupervisionSheetWorkbook(
     highlightSearch: !!options?.highlightSearch,
   };
   for (const date of options?.dates ?? examDays(exam)) {
-    buildDateSheet(wb, exam, date, columns, warnings, layout);
+    const lessons = options?.lessonTeachers ? lessonsOn(exam, date) : [];
+    // 수업을 적는 날은 그 학년의 반 열이 더 붙는다 (고사실 경고는 위에서 한 번만 낸다)
+    const columns = lessons.length
+      ? buildColumns(exam, [], hideEmptyGrades, new Set(lessons.map((l) => l.grade)))
+      : dutyColumns;
+    buildDateSheet(wb, exam, date, columns, warnings, layout, lessons);
   }
   return { workbook: wb, warnings };
 }
@@ -229,7 +250,7 @@ export async function exportSupervisionSheetWorkbook(exam: Exam): Promise<{ warn
   return { warnings };
 }
 
-/** STEP 15 「파일 내보내기 3」 — 교과명을 적고 시험 없는 학년 열을 뺀 감독시간표(날짜별 시트)를 내려받는다. */
+/** STEP 15 「파일 내보내기 3」 — 교과명과 시험 없는 학년의 수업 교사를 적은 감독시간표(날짜별 시트)를 내려받는다. */
 export async function exportSubjectSupervisionSheetWorkbook(exam: Exam): Promise<{ warnings: string[] }> {
   const { workbook, warnings } = buildSupervisionSheetWorkbook(exam, SUBJECT_SHEET_OPTIONS);
   if (workbook.worksheets.length === 0) {
@@ -238,17 +259,17 @@ export async function exportSubjectSupervisionSheetWorkbook(exam: Exam): Promise
   const buf = await workbook.xlsx.writeBuffer();
   downloadBlob(
     new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
-    `${exam.name || "exam"}_감독시간표(교과목명).xlsx`,
+    `${exam.name || "exam"}_감독시간표.xlsx`,
   );
   return { warnings };
 }
 
 type DayWorkbook = { date: string; filename: string; workbook: ExcelJS.Workbook; warnings: string[] };
 
-function buildByDay(exam: Exam, options: SupervisionSheetOptions, fileTag: string): DayWorkbook[] {
+function buildByDay(exam: Exam, options: SupervisionSheetOptions): DayWorkbook[] {
   return examDays(exam).map((date) => {
     const { workbook, warnings } = buildSupervisionSheetWorkbook(exam, { ...options, dates: [date] });
-    return { date, filename: `${exam.name || "exam"}_${fileTag}_${dayFileLabel(date)}.xlsx`, workbook, warnings };
+    return { date, filename: `${exam.name || "exam"}_감독시간표_${dayFileLabel(date)}.xlsx`, workbook, warnings };
   });
 }
 
@@ -257,12 +278,12 @@ function buildByDay(exam: Exam, options: SupervisionSheetOptions, fileTag: strin
  * 시험일 수만큼 파일이 차례로 내려받아진다.
  */
 export function buildSupervisionSheetWorkbooksByDay(exam: Exam): DayWorkbook[] {
-  return buildByDay(exam, {}, "감독시간표");
+  return buildByDay(exam, {});
 }
 
 /** 「파일 내보내기 3」의 감독시간표(일별) — 날짜별 파일의 시트가 「전체」 파일의 같은 날짜 시트와 같다. */
 export function buildSubjectSupervisionSheetWorkbooksByDay(exam: Exam): DayWorkbook[] {
-  return buildByDay(exam, SUBJECT_SHEET_OPTIONS, "감독시간표(교과목명)");
+  return buildByDay(exam, SUBJECT_SHEET_OPTIONS);
 }
 
 export async function exportSupervisionSheetWorkbooksByDay(
@@ -296,22 +317,50 @@ async function downloadByDay(built: DayWorkbook[]): Promise<{ count: number; war
   return { count: files.length, warnings: [...warnings] };
 }
 
-function buildColumns(exam: Exam, warnings: string[], hideEmptyGrades: boolean): GridColumn[] {
+/** 그날 요일의 STEP 6 수업 — 시험이 하나도 없는 학년만 (시험 보는 학년의 시간표는 감독표에 적지 않는다) */
+function lessonsOn(exam: Exam, date: string): Lesson[] {
+  const weekday = weekdayKo(date);
+  const examGrades = new Set(exam.examSlots.filter((s) => s.classes.length > 0).map((s) => s.grade));
+  const teacherName = new Map(exam.teachers.map((t) => [t.id, t.name]));
+  const byCell = new Map<string, Lesson>();
+  for (const row of exam.timetable) {
+    const { grade, period } = row;
+    const className = String(row.className ?? "").trim();
+    if (row.weekday !== weekday || !grade || examGrades.has(grade) || !className) continue;
+    // STEP 4에서 지운 교사의 수업은 시간표에 남는다 — 빈 칸으로 두지 않고 표시한다
+    const name = teacherName.get(row.teacherId) ?? NO_TEACHER;
+    if (period > exam.periodCount) continue;
+    const key = `${period}|${grade}|${className}`;
+    const lesson = byCell.get(key) ?? { grade, period, className, teachers: [] };
+    if (!lesson.teachers.includes(name)) lesson.teachers.push(name);
+    byCell.set(key, lesson);
+  }
+  return [...byCell.values()];
+}
+
+function buildColumns(
+  exam: Exam,
+  warnings: string[],
+  hideEmptyGrades: boolean,
+  lessonGrades: ReadonlySet<Grade> = new Set(),
+): GridColumn[] {
   const cols: GridColumn[] = [];
   let next = FIRST_GRID_COL;
   const hiddenGrades = new Set<Grade>();
 
   for (const grade of GRADES) {
     const prefix = `${grade}-`;
-    if (hideEmptyGrades && !gradeHasContent(exam, grade)) {
+    const noDuty = hideEmptyGrades && !gradeHasContent(exam, grade);
+    if (noDuty) {
       hiddenGrades.add(grade);
-      continue;
+      if (!lessonGrades.has(grade)) continue;
     }
     const rooms = exam.rooms.filter((r) => r.name.startsWith(prefix));
     const classRooms = rooms
       .filter((r) => /^\d+$/.test(r.name.slice(prefix.length)))
       .sort((a, b) => Number(a.name.slice(prefix.length)) - Number(b.name.slice(prefix.length)));
-    const specialRooms = rooms
+    // 수업만 적는 학년은 반 열만 둔다 (특별실·통합교육실에는 적을 것이 없다)
+    const specialRooms = (noDuty ? [] : rooms)
       .filter((r) => !/^\d+$/.test(r.name.slice(prefix.length)))
       .sort((a, b) => specialRank(a.name.slice(prefix.length)) - specialRank(b.name.slice(prefix.length)));
     if (classRooms.length + specialRooms.length === 0) continue;
@@ -322,7 +371,7 @@ function buildColumns(exam: Exam, warnings: string[], hideEmptyGrades: boolean):
     for (const r of specialRooms) {
       cols.push({ grade, kind: "special", label: r.name.slice(prefix.length), roomId: r.id, col: next++ });
     }
-    cols.push({ grade, kind: "integrated", label: INTEGRATED_LABEL[grade], col: next++ });
+    if (!noDuty) cols.push({ grade, kind: "integrated", label: INTEGRATED_LABEL[grade], col: next++ });
 
     cols
       .filter((c) => c.grade === grade)
@@ -386,6 +435,7 @@ function buildDateSheet(
   columns: GridColumn[],
   warnings: string[],
   layout: SheetLayout,
+  lessons: Lesson[],
 ) {
   const { subjectNames, spanSecondFloorHall, mergeEmptyCells, thickPeriodLines, highlightSearch } = layout;
   const [, mm, dd] = date.split("-").map(Number);
@@ -411,6 +461,7 @@ function buildDateSheet(
     0,
     ...slotsToday.map((s) => s.period),
     ...examsToday.map((s) => s.period),
+    ...lessons.map((l) => l.period),
   );
   const periods = Array.from({ length: lastPeriod }, (_, i) => i + 1);
   const lastCol = columns[columns.length - 1].col;
@@ -484,6 +535,19 @@ function buildDateSheet(
     [...examHallByPeriod.values()].flatMap((gs) => gs.flatMap((g) => g.slots.map((s) => s.id))),
   );
 
+  const lessonByCell = new Map(lessons.map((l) => [`${l.period}|${l.grade}|${l.className}`, l.teachers.join(", ")]));
+  const unplaced = lessons.filter(
+    (l) => !columns.some((c) => c.kind === "class" && c.grade === l.grade && c.label === l.className),
+  );
+  if (unplaced.length > 0) {
+    const names = [...new Set(unplaced.map((l) => `${l.grade}-${l.className}`))].join(", ");
+    warnings.push(`${monthDay}: 반 열이 없는 수업 ${unplaced.length}건은 적지 않았습니다 (${names})`);
+  }
+  const orphaned = lessons.filter((l) => l.teachers.includes(NO_TEACHER)).length;
+  if (orphaned > 0) {
+    warnings.push(`${monthDay}: 교사 명단에 없는 수업 ${orphaned}건 — 감독표에 "${NO_TEACHER}"으로 표시됩니다`);
+  }
+
   // ── 교시 × 열 내용 계산 ────────────────────────────────────
   const content = new Map<string, CellContent>();
   const key = (p: number, c: GridColumn) => `${p}|${c.col}`;
@@ -505,6 +569,7 @@ function buildDateSheet(
           )
         : [];
 
+      const lesson = c.kind === "class" ? lessonByCell.get(`${p}|${c.grade}|${c.label}`) : undefined;
       const cell: CellContent = { label: "", group: "" };
       if (join("chief") || join("assist")) {
         cell.chief = join("chief");
@@ -517,11 +582,16 @@ function buildDateSheet(
       } else if (join("hall")) {
         cell.single = join("hall");
       }
+      if (lesson && (cell.chief || cell.assist || cell.single)) {
+        warnings.push(`${monthDay} ${p}교시 ${c.grade}-${c.label}: 감독 칸과 수업이 겹쳐 감독만 표시`);
+      }
 
       if (exams.length) cell.group = `exam:${exams.map((e) => e.subject).join(",")}`;
       else if (join("study")) Object.assign(cell, { label: "자습", group: "자습" });
       else if (join("hall")) Object.assign(cell, { label: "복도", group: "복도" });
-      else if (!gradeInExamRange(exam, c.grade, date)) Object.assign(cell, { label: "수업", group: "수업" });
+      else if (lesson && !cell.chief && !cell.assist) {
+        Object.assign(cell, { label: "수업", group: LESSON_GROUP, single: lesson, lesson: true });
+      } else if (!gradeInExamRange(exam, c.grade, date)) Object.assign(cell, { label: "수업", group: "수업" });
       content.set(key(p, c), cell);
     }
 
@@ -613,6 +683,8 @@ function buildDateSheet(
   const blocks: Array<{ top: number; bottom: number }> = [];
   /** 과목 줄에서 연한 빨강으로 칠한 범위 — 이름 검색 중에는 흰색으로 바꾼다 */
   const shadedLabels: string[] = [];
+  /** 수업 교사 이름을 적은 칸 (줄별로 이어진 범위) — 감독 수에서 뺀다 */
+  const lessonRuns: Array<{ r: number; from: number; to: number }> = [];
   let row = 4;
   for (const p of periods) {
     const examHall = examHallByPeriod.get(p) ?? [];
@@ -715,8 +787,15 @@ function buildDateSheet(
         setNameCell(ws, r3, c.col, x.assist, c.fill);
       } else {
         ws.mergeCellsWithoutStyle(r2, c.col, r3, c.col);
-        setNameCell(ws, r2, c.col, x.single, c.fill);
-        setNameCell(ws, r3, c.col, undefined, c.fill);
+        // 수업 교사 이름 칸은 「수업」 칸과 같은 색 (감독 칸과 구분)
+        const fill = x.lesson && mergeEmptyCells ? EMPTY_FILL : c.fill;
+        setNameCell(ws, r2, c.col, x.single, fill);
+        setNameCell(ws, r3, c.col, undefined, fill);
+        if (x.lesson) {
+          const run = lessonRuns[lessonRuns.length - 1];
+          if (run && run.r === r2 && run.to === c.col - 1) run.to = c.col;
+          else lessonRuns.push({ r: r2, from: c.col, to: c.col });
+        }
       }
     }
 
@@ -765,7 +844,7 @@ function buildDateSheet(
       }
       if (fill) labelBoxes.push({ r: r1, from: columns[g.from].col, to: columns[g.to].col });
       // 「파일 내보내기 3」: 과목 줄의 빈 칸과 「수업」 칸도 빈 칸 음영 (테두리는 보통 선 그대로)
-      else if (mergeEmptyCells && (isEmptyLabelGroup(g) || g.key === "수업")) {
+      else if (mergeEmptyCells && (isEmptyLabelGroup(g) || g.key === "수업" || g.key === LESSON_GROUP)) {
         paintEmpty(ws, [r1], columns[g.from].col, columns[g.to].col);
         shadedLabels.push(`${letter(columns[g.from].col)}${r1}:${letter(columns[g.to].col)}${r1}`);
       }
@@ -777,11 +856,16 @@ function buildDateSheet(
   const bk = lastCol + 3;
   for (let c = lastCol + 1; c <= bk + 1; c++) ws.getColumn(c).width = SIDE_COL_WIDTH;
   const range = `$C$2:$${letter(lastCol)}$${lastRow}`;
+  const countIn = (ref: string) => `COUNTIF(${ref},"*"&$${letter(bk)}$6&"*")`;
+  // 감독 수: 표 전체에서 센 뒤 수업 교사 이름 칸에 걸린 수는 뺀다
+  const lessonCounts = lessonRuns
+    .map((x) => `-${countIn(`$${letter(x.from)}$${x.r}:$${letter(x.to)}$${x.r}`)}`)
+    .join("");
   const lookup: Array<[number, number, ExcelJS.CellValue]> = [
     [5, bk, "이름"],
     [5, bk + 1, "감독 수"],
     [6, bk, null],
-    [6, bk + 1, { formula: `IF($${letter(bk)}$6="","",COUNTIF(${range},"*"&$${letter(bk)}$6&"*"))` }],
+    [6, bk + 1, { formula: `IF($${letter(bk)}$6="","",${countIn(range)}${lessonCounts})` }],
   ];
   for (const [r, c, v] of lookup) {
     const cell = ws.getCell(r, c);
@@ -791,7 +875,7 @@ function buildDateSheet(
     cell.border = BOX;
   }
 
-  // 「파일 내보내기 3」: 검색 칸(감독 수 조회와 같은 칸)에 이름을 적으면 그 이름의 감독 칸만 연한 빨강,
+  // 「파일 내보내기 3」: 검색 칸(감독 수 조회와 같은 칸)에 이름을 적으면 그 이름의 감독 칸과 수업 교사 칸만 연한 빨강,
   // 나머지 이름 칸·빈 칸·「수업」 칸은 흰색
   if (highlightSearch) {
     const search = `$${letter(bk)}$6`;
