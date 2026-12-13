@@ -480,10 +480,92 @@ assert.equal(buildSupervisionSheetWorkbook(createEmptyExam("빈 시험")).workbo
   assert.notEqual(fillIn(ss, H2, s1(10)), EMPTY, "복도감독 이름 칸은 칠하지 않는다");
   assert.notEqual(fillIn(ss, H2, s2("4층정보실")), EMPTY, "다른 학년 복도감독 표시(「1-10」) 칸도 칠하지 않는다");
   assert.equal(fillIn(ss, H2, s2("4층음악실B")), EMPTY, "한 칸짜리 복도 줄 빈 칸도 칠한다");
-  assert.equal(ss.getCell(L2, s1(1)).border?.top?.style, "thin", "빈 칸 테두리는 보통 선");
+  assert.equal(ss.getCell(L2, s1(1)).border?.bottom?.style, "thin", "빈 칸 테두리는 보통 선");
   for (const r of [L2, N2a, N2b, H2]) {
     for (let c = 3; c <= bs.columnCount; c++) assert.notEqual(fillIn(bs, r, c), EMPTY, "기존 감독표는 빈 칸 음영 없음");
   }
+
+  // 교시 구분선 (「파일 내보내기 3」만): 교시 블록 1교시 4~6행, 2교시 7~10행, 3교시 11~14행의 위·아래가 굵은 선
+  const lastGrid = s2("2층통합교육실");
+  for (let c = 1; c <= lastGrid; c++) {
+    for (const r of [4, 7, 11]) {
+      assert.equal(ss.getCell(r, c).border?.top?.style, "thick", `${r}행 ${c}열: 교시 위 굵은 선`);
+      assert.equal(ss.getCell(r - 1, c).border?.bottom?.style, "thick", `${r - 1}행 ${c}열: 교시 아래 굵은 선`);
+    }
+    assert.equal(ss.getCell(14, c).border?.bottom?.style, "thick", "마지막 교시 아래");
+  }
+  assert.equal(bs.getCell(7, 1).border?.top?.style, "thin", "기존 감독표의 교시 구분은 그대로");
+
+  // 이름 검색 강조: 교시 블록의 이름 줄(과목 줄 제외)에만, 감독 수 조회 칸을 그대로 쓴다
+  type Cf = {
+    ref: string;
+    rules: Array<{ priority: number; formulae: string[]; style: { fill?: { bgColor?: { argb?: string } } } }>;
+  };
+  const cfs = (s: typeof bs) => (s as unknown as { conditionalFormattings: Cf[] }).conditionalFormattings;
+  assert.equal(cfs(bs).length, 0, "기존 감독표는 조건부 서식 없음");
+  const last = ss.getColumn(lastGrid).letter;
+  assert.deepEqual(cfs(ss).slice(0, 3).map((x) => x.ref), [`C5:${last}6`, `C8:${last}10`, `C12:${last}14`]);
+  // 우선순위가 블록끼리 겹치면 엑셀에서 두 번째 교시부터 흰색 규칙이 이름 강조를 이긴다
+  assert.deepEqual(cfs(ss).flatMap((x) => x.rules.map((r) => r.priority)), [1, 2, 3, 4, 5, 6, 7]);
+  // 과목 줄은 연한 빨강 칸만 검색 중 흰색 (교과·자습·복도 칸은 들어가지 않는다)
+  const shaded = cfs(ss)[3].ref.split(" ");
+  const rangeOf = (r: number, from: number, to: number) => `${ss.getColumn(from).letter}${r}:${ss.getColumn(to).letter}${r}`;
+  assert.ok(shaded.includes(rangeOf(L2, s1(1), s1(9))), "2교시 1학년 빈 과목 칸");
+  assert.ok(!shaded.some((x) => x.startsWith(`${ss.getColumn(s1(10)).letter}${L2}:`)), "교과 칸은 그대로");
+  let input = "";
+  ss.getRow(5).eachCell((cell) => {
+    if (cell.value === "이름") input = `$${ss.getColumn(cell.col).letter}$6`;
+  });
+  assert.ok(input, "이름 검색 칸");
+  const [found, others] = cfs(ss)[0].rules;
+  assert.equal(found.formulae[0], `AND(${input}<>"",ISNUMBER(SEARCH(${input},C5)))`);
+  assert.equal(found.style.fill?.bgColor?.argb, EMPTY, "검색한 이름은 연한 빨강");
+  assert.equal(others.formulae[0], `${input}<>""`, "빈 칸까지 모두");
+  assert.equal(others.style.fill?.bgColor?.argb, "FFFFFFFF", "검색한 이름이 아닌 칸은 흰색");
+  assert.equal(cfs(ss)[3].rules[0].formulae[0], `${input}<>""`);
+  assert.equal(cfs(ss)[3].rules[0].style.fill?.bgColor?.argb, "FFFFFFFF");
+}
+
+// 11) 「파일 내보내기 3」: 수업 중인 학년의 「수업」 칸도 빈 칸과 같은 색
+{
+  const [DAY1, DAY2] = ["2026-12-14", "2026-12-15"];
+  const ex: Exam = createEmptyExam("수업음영시험");
+  ex.gradeSchedule = [
+    { grade: 1, startDate: DAY2, endDate: DAY2 },
+    { grade: 2, startDate: DAY1, endDate: DAY2 },
+    { grade: 3, startDate: "", endDate: "" },
+  ];
+  ex.teachers = ["가", "나", "다", "라"].map(teacher);
+  const exType = (name: string) => ex.dutyTypes.find((d) => d.name === name)!.id;
+  let n = 0;
+  const put = (date: string, roomId: string, duty: string, teacherId: string) => {
+    const id = `s${n++}`;
+    ex.dutySlots.push({ id, date, period: 1, roomId, dutyTypeId: exType(duty) });
+    ex.assignments.push({ id: `a${id}`, teacherId, dutySlotId: id, fixed: false });
+  };
+  put(DAY1, "r2-1", "정감독", "가");
+  put(DAY1, "r2-1", "부감독", "나");
+  put(DAY2, "r1-1", "정감독", "다");
+  put(DAY2, "r1-1", "부감독", "라");
+  ex.examSlots = [
+    { id: "z1", date: DAY1, period: 1, grade: 2, subject: "국어", classes: [1] },
+    { id: "z2", date: DAY2, period: 1, grade: 1, subject: "영어", classes: [1] },
+  ];
+  const sheetFor = (options?: typeof SUBJECT_SHEET_OPTIONS) =>
+    buildSupervisionSheetWorkbook(ex, options).workbook.worksheets[0];
+  const s = sheetFor(SUBJECT_SHEET_OPTIONS);
+  const fill = (ws: typeof s, r: number, c: number) =>
+    (ws.getCell(r, c).fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb;
+  // 1교시 = 4행(과목 줄)·5~6행(정/부). C열부터 1학년 1반
+  assert.equal(s.getCell(4, 3).value, "수업");
+  assert.equal(fill(s, 4, 3), "FFD99694", "「수업」 글자 칸");
+  assert.equal(fill(s, 5, 3), "FFD99694", "그 아래 빈 덩어리(정)");
+  assert.equal(fill(s, 6, 3), "FFD99694", "그 아래 빈 덩어리(부)");
+  const cfRefs = (s as unknown as { conditionalFormattings: Array<{ ref: string }> }).conditionalFormattings;
+  assert.ok(cfRefs[cfRefs.length - 1].ref.split(" ").some((x) => x.startsWith("C4:")), "「수업」 글자 칸도 검색 중 흰색");
+  const plain = sheetFor();
+  assert.equal(plain.getCell(4, 3).value, "수업");
+  for (const r of [4, 5, 6]) assert.notEqual(fill(plain, r, 3), "FFD99694", "기존 감독표의 수업 칸은 그대로");
 }
 
 console.log("supervision-sheet regression: ok");

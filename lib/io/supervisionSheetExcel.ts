@@ -30,6 +30,10 @@ import { downloadBlob, weekdayKo } from "@/lib/utils";
  * - 감독·글자가 없는 빈 칸은 같은 학년 안에서 이어진 것끼리 병합한다. 과목 줄은 과목 줄끼리,
  *   정/부 두 줄은 한 번에(위아래까지), 「복도」 줄은 「복도」 줄끼리.
  *   빈 칸은 한 칸짜리까지 모두 연한 빨강(빨강, 강조 2, 40% 더 밝게)으로 칠해 감독 칸과 구분한다.
+ *   수업 중인 학년의 「수업」 칸과 그 아래 빈 덩어리도 같은 색이다.
+ * - 교시 블록 사이(머리글과 1교시 사이, 맨 아래 포함)는 가장 굵은 선.
+ * - 이름 검색 칸(감독 수 조회)에 이름을 적으면 그 이름이 든 감독 칸만 연한 빨강이 되고,
+ *   다른 이름 칸과 빈 칸·「수업」 칸은 흰색이 된다 (조건부 서식). 머리글과 교과·자습·복도 줄 색은 그대로다.
  */
 
 /** 감독표 만들기 옵션 */
@@ -42,20 +46,32 @@ export type SupervisionSheetOptions = {
   hideEmptyGrades?: boolean;
   /** 2층 특별실 복도감독 칸을 시험이 있는 2층과학실C까지 넓혀 병합한다 */
   spanSecondFloorHall?: boolean;
-  /** 빈 칸을 줄별로(과목 줄 / 정·부 두 줄 / 복도 줄) 같은 학년 안에서 병합한다 */
+  /** 빈 칸을 줄별로(과목 줄 / 정·부 두 줄 / 복도 줄) 같은 학년 안에서 병합하고 연한 빨강으로 칠한다 (수업 칸 포함) */
   mergeEmptyCells?: boolean;
+  /** 교시 블록 사이에 가장 굵은 선을 긋는다 */
+  thickPeriodLines?: boolean;
+  /** 이름 검색 칸에 적은 이름의 감독 칸만 연한 빨강으로 보이게 하는 조건부 서식을 넣는다 */
+  highlightSearch?: boolean;
 };
 
-/** 「파일 내보내기 3」 — 교과명을 적고 시험 없는 학년(3학년) 열을 뺀 감독표 (2층 특별실 복도 넓히기·빈 칸 병합 포함) */
+/** 「파일 내보내기 3」 — 교과명을 적고 시험 없는 학년(3학년) 열을 뺀 감독표 (머리말의 「아래만 다르다」 항목 전부) */
 export const SUBJECT_SHEET_OPTIONS: SupervisionSheetOptions = {
   subjectNames: true,
   hideEmptyGrades: true,
   spanSecondFloorHall: true,
   mergeEmptyCells: true,
+  thickPeriodLines: true,
+  highlightSearch: true,
 };
 
 /** 날짜 시트 한 장을 그릴 때 쓰는 옵션 */
-type SheetLayout = { subjectNames: boolean; spanSecondFloorHall: boolean; mergeEmptyCells: boolean };
+type SheetLayout = {
+  subjectNames: boolean;
+  spanSecondFloorHall: boolean;
+  mergeEmptyCells: boolean;
+  thickPeriodLines: boolean;
+  highlightSearch: boolean;
+};
 
 /** 2층 특별실 복도감독이 서는 곳과, 복도감독 규칙에는 없지만 「파일 내보내기 3」에서 그 칸에 함께 넣는 고사실 */
 const SECOND_FLOOR_HALL = { grade: 2 as Grade, post: "2층과학실A", extra: ["2층과학실C"] };
@@ -125,7 +141,10 @@ const COLUMN_PASTELS = ["FFFFF2CC", "FFDDEBF7", "FFE2EFDA", "FFFCE4D6", "FFE4DFE
 const LABEL_FILL_SUBJECT = "FF1F3864";
 const LABEL_FILL_DUTY = "FF375623";
 const WHITE = "FFFFFFFF";
-/** 「파일 내보내기 3」 빈 칸(병합한 곳) 음영 — 엑셀 테마 「빨강, 강조 2, 40% 더 밝게」(C0504D → D99694) */
+/**
+ * 「파일 내보내기 3」의 연한 빨강 — 엑셀 테마 「빨강, 강조 2, 40% 더 밝게」(C0504D → D99694).
+ * 평소에는 빈 칸·수업 칸에 칠하고, 이름 검색 중에는 검색한 이름 칸에만 칠한다.
+ */
 const EMPTY_FILL = "FFD99694";
 
 type ColKind = "class" | "special" | "integrated";
@@ -187,6 +206,8 @@ export function buildSupervisionSheetWorkbook(
     subjectNames: !!options?.subjectNames,
     spanSecondFloorHall: !!options?.spanSecondFloorHall,
     mergeEmptyCells: !!options?.mergeEmptyCells,
+    thickPeriodLines: !!options?.thickPeriodLines,
+    highlightSearch: !!options?.highlightSearch,
   };
   for (const date of options?.dates ?? examDays(exam)) {
     buildDateSheet(wb, exam, date, columns, warnings, layout);
@@ -348,7 +369,7 @@ function buildDateSheet(
   warnings: string[],
   layout: SheetLayout,
 ) {
-  const { subjectNames, spanSecondFloorHall, mergeEmptyCells } = layout;
+  const { subjectNames, spanSecondFloorHall, mergeEmptyCells, thickPeriodLines, highlightSearch } = layout;
   const [, mm, dd] = date.split("-").map(Number);
   const monthDay = `${mm}.${dd}`;
   const ws = wb.addWorksheet(monthDay);
@@ -570,6 +591,10 @@ function buildDateSheet(
   const splitPairs: Array<{ r2: number; r3: number; col: number }> = [];
   /** 과목 줄에서 색이 들어간 칸(교과목·자습·복도) — 중간 굵기 테두리를 두른다 */
   const labelBoxes: Array<{ r: number; from: number; to: number }> = [];
+  /** 교시 블록: top = 과목 줄, bottom = 마지막 이름 줄 (굵은 구분선·이름 검색 강조에 쓴다) */
+  const blocks: Array<{ top: number; bottom: number }> = [];
+  /** 과목 줄에서 연한 빨강으로 칠한 범위 — 이름 검색 중에는 흰색으로 바꾼다 */
+  const shadedLabels: string[] = [];
   let row = 4;
   for (const p of periods) {
     const examHall = examHallByPeriod.get(p) ?? [];
@@ -579,6 +604,7 @@ function buildDateSheet(
     const r3 = row + 2;
     const r4 = row + 3; // 심화버전 「복도」 줄 (복도감독이 있는 교시에만)
     row += hasHallRow ? 4 : 3;
+    blocks.push({ top: r1, bottom: hasHallRow ? r4 : r3 });
     ws.getRow(r1).height = LABEL_ROW_HEIGHT;
     ws.getRow(r2).height = NAME_ROW_HEIGHT;
     ws.getRow(r3).height = NAME_ROW_HEIGHT;
@@ -628,6 +654,7 @@ function buildDateSheet(
       if (to < g.from) continue;
       for (let i = g.from; i <= to; i++) classOff.add(i);
       ws.mergeCellsWithoutStyle(r2, columns[g.from].col, r3, columns[to].col);
+      if (mergeEmptyCells) paintEmpty(ws, [r2, r3], columns[g.from].col, columns[to].col);
     }
 
     // 복도감독: 묶음 안에 이름이 하나뿐이면 이름 칸도 묶음 전체로 합쳐 표시한다
@@ -719,8 +746,11 @@ function buildDateSheet(
         if (fill) cell.fill = solid(fill);
       }
       if (fill) labelBoxes.push({ r: r1, from: columns[g.from].col, to: columns[g.to].col });
-      // 「파일 내보내기 3」: 과목 줄의 빈 칸도 빈 칸 음영 (테두리는 보통 선 그대로)
-      else if (mergeEmptyCells && isEmptyLabelGroup(g)) paintEmpty(ws, [r1], columns[g.from].col, columns[g.to].col);
+      // 「파일 내보내기 3」: 과목 줄의 빈 칸과 「수업」 칸도 빈 칸 음영 (테두리는 보통 선 그대로)
+      else if (mergeEmptyCells && (isEmptyLabelGroup(g) || g.key === "수업")) {
+        paintEmpty(ws, [r1], columns[g.from].col, columns[g.to].col);
+        shadedLabels.push(`${letter(columns[g.from].col)}${r1}:${letter(columns[g.to].col)}${r1}`);
+      }
     }
   }
 
@@ -741,6 +771,36 @@ function buildDateSheet(
     cell.font = { name: FONT, size: 12, bold: true };
     cell.alignment = { horizontal: "center", vertical: "middle" };
     cell.border = BOX;
+  }
+
+  // 「파일 내보내기 3」: 검색 칸(감독 수 조회와 같은 칸)에 이름을 적으면 그 이름의 감독 칸만 연한 빨강,
+  // 나머지 이름 칸·빈 칸·「수업」 칸은 흰색
+  if (highlightSearch) {
+    const search = `$${letter(bk)}$6`;
+    // 우선순위는 시트 전체에서 겹치면 안 된다 — 겹치면 엑셀이 다시 매기면서 흰색 규칙이 이름 강조를 이긴다
+    let priority = 1;
+    const paintWhenSearching = (formula: string, argb: string) => ({
+      type: "expression" as const,
+      priority: priority++,
+      formulae: [formula],
+      style: { fill: solidBoth(argb) },
+    });
+    for (const { top, bottom } of blocks) {
+      const first = `${letter(FIRST_GRID_COL)}${top + 1}`; // 과목 줄 아래 이름 줄부터
+      ws.addConditionalFormatting({
+        ref: `${first}:${letter(lastCol)}${bottom}`,
+        rules: [
+          paintWhenSearching(`AND(${search}<>"",ISNUMBER(SEARCH(${search},${first})))`, EMPTY_FILL),
+          paintWhenSearching(`${search}<>""`, WHITE),
+        ],
+      });
+    }
+    if (shadedLabels.length > 0) {
+      ws.addConditionalFormatting({
+        ref: shadedLabels.join(" "),
+        rules: [paintWhenSearching(`${search}<>""`, WHITE)],
+      });
+    }
   }
 
   // ── 테두리 (아래로 갈수록 우선) ─────────────────────────────
@@ -796,6 +856,18 @@ function buildDateSheet(
     for (let c = first; c <= last; c++) {
       setSide(2, c, "top", THICK);
       setSide(lastRow, c, "bottom", THICK);
+    }
+  }
+
+  // 6) 「파일 내보내기 3」: 교시 블록 사이(머리글 아래·맨 아래 포함)는 가장 굵은 선
+  if (thickPeriodLines) {
+    for (const { top, bottom } of blocks) {
+      for (let c = 1; c <= lastCol; c++) {
+        setSide(top, c, "top", THICK);
+        setSide(top - 1, c, "bottom", THICK);
+        setSide(bottom, c, "bottom", THICK);
+        setSide(bottom + 1, c, "top", THICK);
+      }
     }
   }
 
@@ -1022,6 +1094,11 @@ function labelFill(groupKey: string): string | undefined {
 
 function solid(argb: string): ExcelJS.Fill {
   return { type: "pattern", pattern: "solid", fgColor: { argb } };
+}
+
+/** 조건부 서식용 채우기 — 엑셀은 조건부 서식의 단색 채우기를 bgColor로 읽는다 */
+function solidBoth(argb: string): ExcelJS.Fill {
+  return { type: "pattern", pattern: "solid", fgColor: { argb }, bgColor: { argb } };
 }
 
 function letter(n: number): string {
