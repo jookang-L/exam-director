@@ -26,7 +26,8 @@ import { downloadBlob, weekdayKo } from "@/lib/utils";
  * 「파일 내보내기 3」(SUBJECT_SHEET_OPTIONS)은 같은 양식에 아래만 다르다.
  * - 과목 줄 남색 칸에 시험 교과명을 흰색 굵은 글씨로 적는다. 칸이 좁으면 양옆의 빈 칸을 붙여 병합한다 (layoutExamLabels).
  * - 시험도 감독 칸도 없는 학년(예: 3학년)은 열을 통째로 뺀다. 단, 그날 STEP 6 시간표에 그 학년 수업이 있으면
- *   반 열만 두고 과목 줄에 「수업」, 이름 칸에 수업 교사 이름을 적는다 (칸 색은 「수업」 칸과 같고, 감독 수에는 세지 않는다).
+ *   반 열만 두고 과목 줄에 「수업」, 이름 칸에 수업 교사 이름을 적는다. 이름 칸 색은 감독 칸처럼 흰색·열 음영이
+ *   번갈아 나오고(연한 빨강 아님), 감독 수에는 세지 않는다.
  * - 2층 특별실 복도감독(2층과학실A) 칸은 시험이 있는 2층과학실C까지 넓혀 병합한다 (2층음악실A~2층과학실C).
  * - 감독·글자가 없는 빈 칸은 같은 학년 안에서 이어진 것끼리 병합한다. 과목 줄은 과목 줄끼리,
  *   정/부 두 줄은 한 번에(위아래까지), 「복도」 줄은 「복도」 줄끼리.
@@ -787,10 +788,8 @@ function buildDateSheet(
         setNameCell(ws, r3, c.col, x.assist, c.fill);
       } else {
         ws.mergeCellsWithoutStyle(r2, c.col, r3, c.col);
-        // 수업 교사 이름 칸은 「수업」 칸과 같은 색 (감독 칸과 구분)
-        const fill = x.lesson && mergeEmptyCells ? EMPTY_FILL : c.fill;
-        setNameCell(ws, r2, c.col, x.single, fill);
-        setNameCell(ws, r3, c.col, undefined, fill);
+        setNameCell(ws, r2, c.col, x.single, c.fill);
+        setNameCell(ws, r3, c.col, undefined, c.fill);
         if (x.lesson) {
           const run = lessonRuns[lessonRuns.length - 1];
           if (run && run.r === r2 && run.to === c.col - 1) run.to = c.col;

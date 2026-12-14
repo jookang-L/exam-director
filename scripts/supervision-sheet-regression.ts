@@ -650,8 +650,12 @@ assert.equal(buildSupervisionSheetWorkbook(createEmptyExam("빈 시험")).workbo
   for (const [r, c, name] of [[5, c1, "다"], [5, c2, "라"], [8, c1, "다"]] as const) {
     assert.equal(tue.getCell(r, c).value, name);
     assert.ok(merges.includes(`${at(r, c)}:${at(r + 1, c)}`), "정/부 두 줄을 합친다");
-    assert.equal(fillOf(r, c), "FFD99694", "수업 칸과 같은 색");
   }
+  // 이름 칸은 감독 칸처럼 흰색 | 열 음영 번갈아 (「수업」 글자 줄만 연한 빨강)
+  assert.equal(fillOf(5, c1), undefined, "첫 반은 흰색");
+  assert.equal(fillOf(5, c2), "FFFFF2CC", "둘째 반은 열 음영");
+  assert.equal(fillOf(8, c1), undefined);
+  assert.equal(fillOf(4, c1), "FFD99694", "「수업」 글자 줄");
   assert.equal(tue.getCell(5, c3).value, null, "수업이 없는 반은 비운다");
   assert.equal(tue.getCell(10, 1).value, null, "5교시 블록은 만들지 않는다");
 
